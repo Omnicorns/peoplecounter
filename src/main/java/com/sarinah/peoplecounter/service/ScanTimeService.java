@@ -623,7 +623,25 @@ public class ScanTimeService {
 
     /** Query Odoo ditolak -- sebelum apa pun sempat dikirim ke pengguna. */
     public static class GagalBaca extends RuntimeException {
-        GagalBaca(Throwable sebab) { super("Gagal membaca Odoo: " + sebab.getMessage(), sebab); }
+        GagalBaca(Throwable sebab) { super("Gagal membaca Odoo: " + akar(sebab), sebab); }
+    }
+
+    /**
+     * Pesan dari penyebab paling dasar. "Failed to obtain JDBC Connection"
+     * dari Spring tidak memberi tahu apa-apa; yang berguna ada di bawahnya --
+     * password salah, host ditolak pg_hba.conf, port tertutup, nama database
+     * keliru. Pesan lapisan atas tetap disertakan supaya konteksnya tidak hilang.
+     */
+    public static String akar(Throwable e) {
+        StringBuilder h = new StringBuilder();
+        java.util.Set<Throwable> dilihat = new java.util.HashSet<>();
+        for (Throwable t = e; t != null && dilihat.add(t); t = t.getCause()) {
+            String m = t.getMessage();
+            if (m == null || m.isBlank() || h.indexOf(m) >= 0) continue;
+            if (h.length() > 0) h.append(" -- ");
+            h.append(m);
+        }
+        return h.length() == 0 ? e.getClass().getSimpleName() : h.toString();
     }
 
     /* ==========================================================

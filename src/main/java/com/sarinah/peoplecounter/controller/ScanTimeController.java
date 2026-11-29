@@ -58,7 +58,7 @@ public class ScanTimeController {
         } catch (Exception e) {
             log.error("Gagal mengambil lama pelayanan dari Odoo", e);
             return ResponseEntity.ok(Map.of("error", "Gagal membaca Odoo.",
-                                            "rinci", String.valueOf(e.getMessage())));
+                                            "rinci", ScanTimeService.akar(e)));
         }
 
         ScanTimeService.Filter f = new ScanTimeService.Filter(bulan, lokasi, lantai, pos, kasir);
