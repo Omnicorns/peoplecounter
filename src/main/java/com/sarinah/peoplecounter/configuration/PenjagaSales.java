@@ -25,7 +25,8 @@ import java.util.List;
  *   diam lebih dari batas       -> dianggap belum login (logout otomatis)
  *   fiturnya dimatikan          -> 404, lihat sales.fitur-aktif
  *
- * Setiap permintaan yang lolos memperbarui waktu aktivitas terakhir. Saat
+ * Setiap permintaan yang lolos memperbarui waktu aktivitas terakhir, kecuali
+ * penyegaran otomatis halaman (header X-Otomatis). Saat
  * pengguna hanya membaca atau menggulir -- tanpa memicu permintaan -- sesi.js
  * mengirim tanda aktif ke /sales/aktif paling sering lima menit sekali.
  */
@@ -64,7 +65,9 @@ public class PenjagaSales implements HandlerInterceptor {
                 SalesLoginController.hapusSesi(s);           // logout otomatis
                 masuk = false;
                 habis = true;
-            } else {
+            } else if (req.getHeader("X-Otomatis") == null) {
+                /* Penyegaran otomatis halaman (X-Otomatis) bukan aktivitas
+                   pengguna: tidak memperpanjang session. */
                 s.setAttribute(SalesLoginController.SESI_TERAKHIR, kini);
             }
         }

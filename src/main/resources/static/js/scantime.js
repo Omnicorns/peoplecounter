@@ -103,6 +103,40 @@
         window.location.href = '/sales/login?next=' + encodeURIComponent('/sales');
     }
 
+    /* ---------------- penyegaran otomatis ----------------
+       Server mengambil ulang data tahun berjalan tiap 15 menit; halaman ini
+       menanyakannya tiap 5 menit dan menggambar ulang hanya kalau memang ada
+       yang baru (waktuAmbil berubah). Diam-diam: tanpa pesan "Memuat", tanpa
+       kembali ke halaman 1 tabel POS.
+
+       Ditandai X-Otomatis supaya server tidak menghitungnya sebagai aktivitas
+       pengguna -- kalau dihitung, dashboard yang ditinggal terbuka akan
+       memperpanjang session-nya sendiri dan tidak pernah keluar otomatis.
+       Tidak jalan saat tab ini tidak terlihat atau jendelanya disembunyikan. */
+    var JEDA_SEGAR = 5 * 60 * 1000;
+
+    function muatDiam() {
+        if (!data || sedangMuat || document.hidden || panel.classList.contains('tersembunyi')) return;
+        fetch('/api/scantime?' + filter().toString(),
+              { headers: { 'Accept': 'application/json', 'X-Otomatis': '1' } })
+            .then(function (r) {
+                if (r.status === 401) { keLogin(); return null; }
+                return r.ok ? r.json() : null;
+            })
+            .then(function (j) {
+                if (!j || j.error || !data) return;
+                if (j.meta && data.meta && j.meta.waktuAmbil === data.meta.waktuAmbil) return;   // belum ada yang baru
+                data = j;
+                isiFilter();
+                gambar();
+            })
+            .catch(function () { /* coba lagi lima menit lagi */ });
+    }
+    setInterval(muatDiam, JEDA_SEGAR);
+    document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) muatDiam();     // kembali ke tab ini: langsung cek yang baru
+    });
+
     function pesan(teks, gagal) {
         if (!elPesan) return;
         elPesan.textContent = teks || '';
