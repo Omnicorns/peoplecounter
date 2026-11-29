@@ -6,6 +6,15 @@
     var G = window.Grafik;
     var data = null;          // isi terakhir dari API
 
+    /* Tab yang aktif, dari sales.fitur-aktif (disisipkan halaman). Kalau tidak
+       ada -- halaman lama -- semua tab dianggap aktif. */
+    var FITUR = Array.isArray(window.SALES_FITUR) ? window.SALES_FITUR : null;
+    function fiturAktif(n) { return !FITUR || FITUR.indexOf(n) >= 0; }
+
+    /* Tab-tab ini semua membaca /api/dashboard. Kalau tak satu pun aktif,
+       data POS tidak diambil sama sekali -- query terberat di dashboard ini. */
+    var POS_AKTIF = ['ringkasan', 'bank', 'lokasi', 'brand', 'tabel'].some(fiturAktif);
+
     /* ---------------- elemen yang sering dipakai ---------------- */
     var tirai      = document.getElementById('tirai');
     var tiraiLang  = document.getElementById('tiraiLangkah');
@@ -120,6 +129,10 @@
         var p = paramSekarang(tambahan);
         fetch('/api/dashboard?' + p.toString(), { headers: { 'Accept': 'application/json' } })
             .then(function (r) {
+                if (r.status === 401) {       // session habis -- kembali ke login
+                    window.location.href = '/sales/login?next=' + encodeURIComponent('/sales');
+                    return new Promise(function () {});
+                }
                 if (!r.ok) throw new Error('HTTP ' + r.status);
                 return r.json();
             })
@@ -578,12 +591,27 @@
     (function () {
         var bar = document.getElementById('tabBar');
         var KUNCI = 'sarinah.dashboard.tab';
-        var tautan = Array.prototype.slice.call(bar.querySelectorAll('a[data-tab]'));
+        var semua  = Array.prototype.slice.call(bar.querySelectorAll('a[data-tab]'));
         var panel  = Array.prototype.slice.call(document.querySelectorAll('.tab[data-panel]'));
+
+        /* Tab nonaktif tetap terlihat, tapi tidak bisa dipilih. */
+        semua.forEach(function (a) {
+            if (fiturAktif(a.getAttribute('data-tab'))) return;
+            a.classList.add('nonaktif');
+            a.setAttribute('aria-disabled', 'true');
+            a.setAttribute('tabindex', '-1');
+            a.setAttribute('title', 'Fitur nonaktif');
+            a.addEventListener('click', function (ev) {
+                ev.preventDefault();
+                ev.stopImmediatePropagation();      // scantime.js juga memasang pendengar klik
+            }, true);
+        });
+        var tautan = semua.filter(function (a) { return fiturAktif(a.getAttribute('data-tab')); });
+        var pertama = tautan.length ? tautan[0].getAttribute('data-tab') : 'ringkasan';
 
         function pilih(nama, simpan) {
             if (!tautan.some(function (a) { return a.getAttribute('data-tab') === nama; })) {
-                nama = 'ringkasan';
+                nama = pertama;
             }
             tautan.forEach(function (a) {
                 a.classList.toggle('aktif', a.getAttribute('data-tab') === nama);
@@ -603,8 +631,8 @@
             });
         });
 
-        var awal = 'ringkasan';
-        try { awal = localStorage.getItem(KUNCI) || 'ringkasan'; } catch (e) {}
+        var awal = pertama;
+        try { awal = localStorage.getItem(KUNCI) || pertama; } catch (e) {}
         pilih(awal, false);
     })();
 
@@ -616,7 +644,7 @@
     });
 
     /* ---------------- mulai ---------------- */
-    ambil();
+    if (POS_AKTIF) ambil();
 
      function ambilDiam() {
             fetch('/api/dashboard?' + paramSekarang().toString(),
@@ -628,5 +656,5 @@
                 .catch(function () { /* diam saja */ });
         }
 
-    setInterval(ambilDiam, 10 * 60 * 1000);
+    if (POS_AKTIF) setInterval(ambilDiam, 10 * 60 * 1000);
 })();

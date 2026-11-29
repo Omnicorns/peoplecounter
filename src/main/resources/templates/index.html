@@ -24,15 +24,17 @@
         </div>
 
         <nav class="sisi-menu" id="tabBar">
-            <a href="#" data-tab="ringkasan" class="aktif">Ringkasan</a>
-            <a href="#" data-tab="bank">Bank &amp; Pembayaran</a>
-            <a href="#" data-tab="lokasi">Lokasi &amp; Lantai</a>
-            <a href="#" data-tab="brand">Brand &amp; Produk</a>
-            <a href="#" data-tab="tabel">Tabel &amp; Unduhan</a>
-            <a href="#" data-tab="scantime">Lama Pelayanan</a>
+            <!-- Tab yang tidak ada di sales.fitur-aktif diberi kelas nonaktif:
+                 tampil abu-abu, tidak bisa diklik (lihat app.js). -->
+            <a href="#" data-tab="ringkasan" th:classappend="${!#lists.contains(fiturAktif, 'ringkasan')} ? 'nonaktif'">Ringkasan</a>
+            <a href="#" data-tab="scantime"  th:classappend="${!#lists.contains(fiturAktif, 'scantime')} ? 'nonaktif'">Pelayanan Kasir</a>
+            <a href="#" data-tab="bank"      th:classappend="${!#lists.contains(fiturAktif, 'bank')} ? 'nonaktif'">Bank &amp; Pembayaran</a>
+            <a href="#" data-tab="lokasi"    th:classappend="${!#lists.contains(fiturAktif, 'lokasi')} ? 'nonaktif'">Lokasi &amp; Lantai</a>
+            <a href="#" data-tab="brand"     th:classappend="${!#lists.contains(fiturAktif, 'brand')} ? 'nonaktif'">Brand &amp; Produk</a>
+            <a href="#" data-tab="tabel"     th:classappend="${!#lists.contains(fiturAktif, 'tabel')} ? 'nonaktif'">Tabel &amp; Unduhan</a>
         </nav>
 
-        <div class="sisi-kaki">
+        <div class="sisi-kaki" th:classappend="${!adaPos} ? 'tersembunyi'">
             <span class="titik" id="statusTitik"></span>
             <div>
                 <small>Data terakhir diperbarui</small>
@@ -49,19 +51,25 @@
             <div>
                 <h1>Executive Dashboard</h1>
                 <p class="kepala-sub">Sales Performance Overview
-                   <span id="judulTahun">&mdash;</span></p>
+                   <span id="judulTahun" th:classappend="${!adaPos} ? 'tersembunyi'">&mdash;</span></p>
             </div>
             <div class="kepala-kanan">
-                <div class="lencana">
+                <div class="lencana" th:classappend="${!adaPos} ? 'tersembunyi'">
                     <span class="lencana-judul" id="tanggalHariIni">&mdash;</span>
                     <span class="lencana-sub" id="jamHariIni">&mdash;</span>
                 </div>
-                <button class="btn" type="button" id="tombolMuatUlang">refresh</button>
+                <button class="btn" type="button" id="tombolMuatUlang" th:classappend="${!adaPos} ? 'tersembunyi'">refresh</button>
+                <div class="pengguna" th:if="${namaPengguna}">
+                    <span class="pengguna-nama" th:text="${namaPengguna}">nama</span>
+                    <form method="post" th:action="@{/sales/logout}">
+                        <button class="btn btn-ghost" type="submit">Keluar</button>
+                    </form>
+                </div>
             </div>
         </header>
 
         <!-- ---------- FILTER ---------- -->
-        <form class="filter" id="formFilter">
+        <form class="filter" id="formFilter" th:classappend="${!adaPos} ? 'tersembunyi'">
             <div class="f">
                 <label>Tahun</label>
                 <select name="tahun" id="fTahun"></select>
@@ -102,7 +110,7 @@
         </section>
 
         <!-- ---------- KPI ---------- -->
-        <section class="kpi-baris" id="kpiBaris"></section>
+        <section class="kpi-baris" id="kpiBaris" th:classappend="${!adaPos} ? 'tersembunyi'"></section>
 
         <!-- ---------- TAB: RINGKASAN ---------- -->
         <div class="tab" data-panel="ringkasan">
@@ -262,7 +270,7 @@
             <section class="panel">
                 <div class="panel-head">
                     <div>
-                        <h2>Lama Pelayanan Kasir</h2>
+                        <h2>Pelayanan Kasir</h2>
                         <p class="ket">Menit per transaksi, dari scan pertama sampai bayar.
                             Struk &gt; <span id="scanBatas">30</span> menit tidak masuk rata-rata.
                             Transaksi terakhir <strong id="scanTerakhir">&mdash;</strong>,
@@ -379,6 +387,10 @@
     </div>
 </div>
 
+<script th:inline="javascript">
+    /* Tab yang aktif, dari sales.fitur-aktif. Dibaca app.js dan scantime.js. */
+    window.SALES_FITUR = /*[[${fiturAktif}]]*/ ['scantime'];
+</script>
 <script th:src="@{/js/chart.js}"></script>
 <script th:src="@{/js/app.js}"></script>
 <script th:src="@{/js/scantime.js}"></script>
