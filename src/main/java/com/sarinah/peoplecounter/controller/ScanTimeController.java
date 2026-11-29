@@ -19,7 +19,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Tab Lama Pelayanan.
+ * Tab Pelayanan Kasir.
  *
  *   GET /api/scantime         angka untuk dashboard, dari memori
  *   GET /api/scantime/export  daftar struk dalam Excel, langsung dari tabel
@@ -107,7 +107,7 @@ public class ScanTimeController {
             HttpServletResponse resp) throws IOException {
 
         int th = tahun != null ? tahun : LocalDate.now().getYear();
-        String nama = "lama-pelayanan-" + th
+        String nama = "pelayanan-kasir-" + th
                 + (bulan != null ? "-" + String.format("%02d", bulan) : "") + ".xlsx";
 
         try {

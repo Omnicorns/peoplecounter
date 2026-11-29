@@ -546,23 +546,47 @@ public class ScanTimeService {
         SedangSibuk() { super("Export lain sedang berjalan. Coba lagi sebentar."); }
     }
 
-    /** Tujuan tulis yang baru dibuka setelah query Odoo terbukti berhasil. */
+    /** Tujuan tulis yang baru dibuka setelah query terbukti berhasil. */
     @FunctionalInterface
     public interface Keluaran {
         OutputStream buka() throws IOException;
     }
 
+    /* Letak kolom di sheet detail -- dirujuk rumus di sheet ringkasan. */
+    private static final String SHEET_DETAIL   = "Detail Struk";
+    private static final String SHEET_RINGKAS  = "Rata-rata per Kasir";
+    private static final String[] KOLOM_DETAIL = {
+            "Tanggal", "Waktu", "Hari", "Jam", "Lokasi", "Lantai", "POS", "Kasir",
+            "No. Struk", "Lama (menit)", "> batas" };
+    private static final int KOL_KASIR = 7;    // H
+    private static final int KOL_LAMA  = 9;    // J
+
+    /** Penampung angka satu kasir, untuk nilai cache rumus di sheet ringkasan. */
+    private static final class AngkaKasir {
+        final String nama;
+        long semua, janggal;
+        double totalDihitung;
+        AngkaKasir(String nama) { this.nama = nama; }
+    }
+
     /**
-     * Menulis daftar struk ke Excel, langsung dari tabel salinan.
+     * Menulis Excel dua sheet, langsung dari tabel salinan:
+     *
+     *   1. "Rata-rata per Kasir" -- ditaruh paling depan. Tiap angka berupa
+     *      RUMUS yang merujuk sheet detail (COUNTIFS/SUMIFS), jadi cara
+     *      hitungnya kelihatan dan bisa diperiksa sendiri: rata-rata = total
+     *      menit dihitung / transaksi dihitung, struk di atas batas tidak
+     *      dihitung. Urut nama kasir, bukan urut cepat-lambat.
+     *   2. "Detail Struk" -- satu baris per struk.
      *
      * Urutannya disengaja: query dijalankan DULU, baru keluaran dibuka. Kalau
-     * database menolak query-nya, belum ada satu bita pun yang terkirim, jadi yang
-     * diterima pengguna pesan galat yang jelas -- bukan berkas Excel rusak
-     * setengah jadi.
+     * database menolak query-nya, belum ada satu bita pun yang terkirim, jadi
+     * yang diterima pengguna pesan galat yang jelas -- bukan berkas rusak.
      *
      * Dibaca baris demi baris dengan fetch size 5.000, bukan jdbc.query biasa
-     * yang menampung semuanya di daftar: setahun transaksi semua toko bisa
-     * ratusan ribu baris.
+     * yang menampung semuanya: setahun transaksi semua toko bisa ratusan ribu
+     * baris. Sheet detail ditulis lebih dulu sambil menjumlah per kasir; sheet
+     * ringkasan menyusul, dan posisi tab-nya diatur ke depan.
      */
     public void export(int tahun, Filter f, Keluaran keluaran) throws IOException {
         if (!jalurExport.tryAcquire()) throw new SedangSibuk();
@@ -573,7 +597,6 @@ public class ScanTimeService {
             List<Object> nilai = new ArrayList<>();
             String sql = sqlDetail(tahun, f, nilai);
 
-            int[] lebar = { 12, 10, 9, 6, 20, 10, 24, 26, 26, 12, 10 };
             try (Connection c = ds.getConnection()) {
                 boolean semula = c.getAutoCommit();
                 c.setAutoCommit(false);
@@ -582,37 +605,9 @@ public class ScanTimeService {
                     st.setFetchSize(5_000);
 
                     try (ResultSet rs = st.executeQuery();
-                         ExcelAliran x = new ExcelAliran(keluaran.buka(),
-                                 "Lama Pelayanan " + tahun, lebar)) {
-
-                        x.baris().teks("Tanggal").teks("Waktu").teks("Hari").teks("Jam")
-                                 .teks("Lokasi").teks("Lantai").teks("POS").teks("Kasir").teks("No. Struk")
-                                 .teks("Lama (menit)").teks("> " + bulat(batas) + " mnt").judul();
-
-                        while (rs.next()) {
-                            /* Lantai tidak ada di Odoo, jadi disaring di sini,
-                               bukan di WHERE. */
-                            String pos = rs.getString("pos");
-                            if (!f.lantaiCocok(pos)) continue;
-                            if (x.jumlahBaris() >= ExcelAliran.BARIS_MAKS) {
-                                x.baris().teks("Dipotong: melebihi batas baris Excel. "
-                                        + "Pilih bulan atau POS untuk mempersempit.").selesai();
-                                break;
-                            }
-                            LocalDateTime w = rs.getTimestamp("waktu").toLocalDateTime();
-                            double v = rs.getDouble("v");
-                            x.baris().tanggal(w).jam(w)
-                                     .teks(NAMA_HARI.get(w.getDayOfWeek().getValue() - 1))
-                                     .angka(w.getHour())
-                                     .teks(rs.getString("lokasi"))
-                                     .teks(lantai(pos))
-                                     .teks(pos)
-                                     .teks(rs.getString("kasir"))
-                                     .teks(rs.getString("struk"))
-                                     .desimal(v)
-                                     .teks(v > batas ? "Ya" : "")
-                                     .selesai();
-                        }
+                         ExcelAliran x = new ExcelAliran(keluaran.buka())) {
+                        Map<String, AngkaKasir> perKasir = tulisDetail(x, rs, f);
+                        tulisRingkasan(x, perKasir, tahun, f);
                     }
                 } finally {
                     try { c.rollback(); }            catch (Exception ignored) { /* hanya baca */ }
@@ -624,6 +619,141 @@ public class ScanTimeService {
         } finally {
             jalurExport.release();
         }
+    }
+
+    /**
+     * Sheet detail. Mengembalikan angka per kasir untuk sheet ringkasan.
+     *
+     * Peta kasir sengaja TIDAK peka huruf besar-kecil, karena COUNTIFS di
+     * Excel juga tidak: "Budi" dan "BUDI" dihitung Excel sebagai satu orang,
+     * jadi angka cache-nya harus begitu juga.
+     */
+    Map<String, AngkaKasir> tulisDetail(ExcelAliran x, ResultSet rs, Filter f)
+            throws IOException, java.sql.SQLException {
+        Map<String, AngkaKasir> perKasir = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+
+        x.sheet(SHEET_DETAIL, 1, new int[] { 12, 10, 9, 6, 20, 10, 24, 26, 26, 12, 10 });
+        x.baris();
+        for (String k : KOLOM_DETAIL) x.teks(k.equals("> batas") ? "> " + bulat(batas) + " mnt" : k);
+        x.judul();
+
+        while (rs.next()) {
+            /* Lantai tidak ada di database, jadi disaring di sini, bukan di WHERE. */
+            String pos = rs.getString("pos");
+            if (!f.lantaiCocok(pos)) continue;
+            if (x.jumlahBaris() >= ExcelAliran.BARIS_MAKS) {
+                x.baris().teks("Dipotong: melebihi batas baris Excel. "
+                        + "Pilih bulan atau POS untuk mempersempit.").selesai();
+                break;
+            }
+            LocalDateTime w = rs.getTimestamp("waktu").toLocalDateTime();
+            double v = rs.getDouble("v");
+            String kasir = rs.getString("kasir");
+            x.baris().tanggal(w).jam(w)
+                     .teks(NAMA_HARI.get(w.getDayOfWeek().getValue() - 1))
+                     .angka(w.getHour())
+                     .teks(rs.getString("lokasi"))
+                     .teks(lantai(pos))
+                     .teks(pos)
+                     .teks(kasir)
+                     .teks(rs.getString("struk"))
+                     .desimal(v)
+                     .teks(v > batas ? "Ya" : "")
+                     .selesai();
+
+            AngkaKasir a = perKasir.computeIfAbsent(kasir == null ? KOSONG : kasir, AngkaKasir::new);
+            a.semua++;
+            if (v > batas) a.janggal++;
+            else           a.totalDihitung += v;
+        }
+        return perKasir;
+    }
+
+    /** Sheet ringkasan: satu baris per kasir, semua angka berupa rumus. */
+    void tulisRingkasan(ExcelAliran x, Map<String, AngkaKasir> perKasir, int tahun, Filter f)
+            throws IOException {
+        String d = ExcelAliran.rujuk(SHEET_DETAIL);
+        String kolKasir = "%s$%s:$%s".formatted(d, ExcelAliran.kolom(KOL_KASIR), ExcelAliran.kolom(KOL_KASIR));
+        String kolLama  = "%s$%s:$%s".formatted(d, ExcelAliran.kolom(KOL_LAMA),  ExcelAliran.kolom(KOL_LAMA));
+        String b = bulat(batas);
+
+        x.sheet(SHEET_RINGKAS, 0, new int[] { 30, 12, 16, 16, 18, 16, 16 });
+        x.baris().teks("Kasir").teks("Transaksi").teks("> " + b + " mnt (tidak dihitung)")
+                 .teks("Transaksi dihitung").teks("Total menit dihitung")
+                 .teks("Rata-rata (menit)").teks("Rata-rata (mnt:dtk)").judul();
+
+        long tSemua = 0, tJanggal = 0;
+        double tTotal = 0;
+        int pertama = 2;
+        for (AngkaKasir a : perKasir.values()) {
+            int r = x.jumlahBaris() + 1;
+            String krit = kriteria("$A" + r, a.nama);
+            long dihitung = a.semua - a.janggal;
+            double rata = dihitung == 0 ? Double.NaN : a.totalDihitung / dihitung;
+
+            x.baris().teks(a.nama)
+             .rumus("COUNTIFS(" + kolKasir + "," + krit + ")", a.semua, ExcelAliran.RIBUAN)
+             .rumus("COUNTIFS(" + kolKasir + "," + krit + "," + kolLama + ",\">" + b + "\")",
+                    a.janggal, ExcelAliran.RIBUAN)
+             .rumus("B" + r + "-C" + r, dihitung, ExcelAliran.RIBUAN)
+             .rumus("SUMIFS(" + kolLama + "," + kolKasir + "," + krit + "," + kolLama + ",\"<=" + b + "\")",
+                    a.totalDihitung, ExcelAliran.DESIMAL)
+             .rumus("IF(D" + r + "=0,\"\",E" + r + "/D" + r + ")", rata, ExcelAliran.DESIMAL)
+             .rumus("IF(D" + r + "=0,\"\",F" + r + "/1440)", rata / 1440, ExcelAliran.MENIT_DETIK)
+             .selesai();
+
+            tSemua += a.semua; tJanggal += a.janggal; tTotal += a.totalDihitung;
+        }
+
+        int akhir = x.jumlahBaris();
+        int r = akhir + 1;
+        long tDihitung = tSemua - tJanggal;
+        double tRata = tDihitung == 0 ? Double.NaN : tTotal / tDihitung;
+        x.baris().teks("Semua kasir", ExcelAliran.JUDUL)
+         .rumus(jumlah("B", pertama, akhir), tSemua,    ExcelAliran.TEBAL_RIBUAN)
+         .rumus(jumlah("C", pertama, akhir), tJanggal,  ExcelAliran.TEBAL_RIBUAN)
+         .rumus("B" + r + "-C" + r,          tDihitung, ExcelAliran.TEBAL_RIBUAN)
+         .rumus(jumlah("E", pertama, akhir), tTotal,    ExcelAliran.TEBAL_DESIMAL)
+         .rumus("IF(D" + r + "=0,\"\",E" + r + "/D" + r + ")", tRata, ExcelAliran.TEBAL_DESIMAL)
+         .rumus("IF(D" + r + "=0,\"\",F" + r + "/1440)", tRata / 1440, ExcelAliran.TEBAL_MENIT_DETIK)
+         .selesai();
+
+        x.baris().selesai();
+        x.baris().teks("Cara hitung", ExcelAliran.JUDUL).selesai();
+        for (String catatan : new String[] {
+                "Lama = menit dari barang pertama dipindai sampai transaksi dibayar (scan_time_min_timee_order di Odoo).",
+                "Rata-rata = Total menit dihitung / Transaksi dihitung.",
+                "Struk lebih dari " + b + " menit tidak dihitung: transaksi dibuka lalu ditinggalkan, "
+                        + "bukan pelanggan yang dilayani selama itu. Jumlahnya tetap dicatat di kolom C.",
+                "Semua angka di sheet ini adalah rumus yang membaca sheet '" + SHEET_DETAIL + "'.",
+                "Filter: " + keterangan(tahun, f) + ". Urut nama kasir." }) {
+            x.baris().teks(catatan, ExcelAliran.MIRING).selesai();
+        }
+    }
+
+    private static String jumlah(String kol, int dari, int sampai) {
+        return sampai >= dari ? "SUM(" + kol + dari + ":" + kol + sampai + ")" : "0";
+    }
+
+    /**
+     * Kriteria COUNTIFS/SUMIFS untuk nama kasir. Excel membaca * ? ~ di
+     * kriteria sebagai wildcard, jadi nama yang memuatnya di-escape dengan ~;
+     * nama biasa cukup merujuk selnya supaya rumusnya tetap mudah dibaca.
+     */
+    private static String kriteria(String sel, String nama) {
+        if (nama.indexOf('*') < 0 && nama.indexOf('?') < 0 && nama.indexOf('~') < 0) return sel;
+        return "SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(" + sel + ",\"~\",\"~~\"),\"*\",\"~*\"),\"?\",\"~?\")";
+    }
+
+    private String keterangan(int tahun, Filter f) {
+        List<String> k = new ArrayList<>();
+        k.add("tahun " + tahun);
+        k.add(f.bulan() == null ? "semua bulan" : "bulan " + NAMA_BULAN_PANJANG.get(f.bulan() - 1));
+        if (f.lokasi() != null && !f.lokasi().isBlank()) k.add("lokasi " + f.lokasi());
+        if (f.lantai() != null && !f.lantai().isBlank()) k.add("lantai " + f.lantai());
+        if (f.pos()    != null && !f.pos().isBlank())    k.add("POS " + f.pos());
+        if (f.kasir()  != null && !f.kasir().isBlank())  k.add("kasir " + f.kasir());
+        return String.join(", ", k);
     }
 
     /**
@@ -687,6 +817,10 @@ public class ScanTimeService {
     public static final List<String> NAMA_BULAN = List.of(
             "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
             "Jul", "Agu", "Sep", "Okt", "Nov", "Des");
+
+    public static final List<String> NAMA_BULAN_PANJANG = List.of(
+            "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+            "Juli", "Agustus", "September", "Oktober", "November", "Desember");
 
     public static final List<String> NAMA_HARI = List.of(
             "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu");
