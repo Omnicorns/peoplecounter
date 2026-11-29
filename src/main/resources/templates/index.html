@@ -263,23 +263,15 @@
                 <div class="panel-head">
                     <div>
                         <h2>Lama Pelayanan Kasir</h2>
-                        <p class="ket">Berapa menit yang dihabiskan satu transaksi di kasir,
-                            dari barang mulai dipindai sampai pembayaran selesai. Datanya dari
-                            Odoo, kolom <code>scan_time_min_timee_order</code> di
-                            <code>pos_order</code>.
-                            Terakhir diambil <span id="scanWaktu">&mdash;</span></p>
+                        <p class="ket">Menit per transaksi, dari scan pertama sampai bayar.
+                            Struk &gt; <span id="scanBatas">30</span> menit tidak masuk rata-rata.
+                            Data Odoo, <span id="scanWaktu">&mdash;</span></p>
                     </div>
-                    <button class="btn" type="button" id="scanMuatUlang">Ambil ulang</button>
+                    <div class="aksi">
+                        <button class="btn btn-ghost" type="button" id="scanMuatUlang">Ambil ulang</button>
+                        <button class="btn" type="button" id="scanExport">Export Excel</button>
+                    </div>
                 </div>
-
-                <p class="ket catatan"><strong>Soal struk janggal.</strong> Sebagian struk
-                    tercatat luar biasa lama &mdash; yang terlama 18 jam. Itu bukan pelanggan
-                    yang dilayani 18 jam, melainkan kasir yang membuka transaksi lalu
-                    meninggalkannya dan baru menutupnya belakangan. Di halaman ini struk yang
-                    lebih dari <span id="scanBatas">&mdash;</span> menit disebut
-                    <strong>struk janggal</strong> dan tidak ikut dihitung dalam rata-rata,
-                    supaya satu struk tidak menarik angka seluruh lantai. Jumlahnya tetap
-                    ditampilkan di tiap tabel, jadi tidak ada yang disembunyikan.</p>
 
                 <form class="filter" onsubmit="return false">
                     <div class="f">
@@ -291,8 +283,12 @@
                         <select id="stBulan"></select>
                     </div>
                     <div class="f">
-                        <label>Lokasi</label>
-                        <select id="stLokasi"></select>
+                        <label>POS</label>
+                        <select id="stPos"></select>
+                    </div>
+                    <div class="f">
+                        <label>Kasir</label>
+                        <select id="stKasir"></select>
                     </div>
                 </form>
 
@@ -301,71 +297,30 @@
 
             <section class="kpi-baris" id="kpiScan"></section>
 
-            <section class="panel">
-                <h2>Berapa Lama Pelanggan Dilayani</h2>
-                <p class="ket">Jumlah transaksi di tiap rentang waktu. Ini yang paling jujur
-                    menggambarkan keadaan &mdash; satu angka rata-rata tidak memperlihatkan
-                    apakah pelayanannya merata atau terbelah antara yang sangat cepat dan
-                    yang lama.</p>
-                <div id="chart-scan-sebaran" class="bar-chart"></div>
-            </section>
-
-            <section class="panel panel-tren">
-                <h2>Rata-rata per Bulan</h2>
-                <p class="ket">Membaik atau memburuk sepanjang tahun. Filter bulan tidak
-                    berlaku di panel ini &mdash; bulan adalah sumbunya.</p>
-                <div id="chart-scan-tren" class="wadah-chart"></div>
-            </section>
-
-            <section class="panel">
-                <h2>Rata-rata per Lantai</h2>
-                <p class="ket">Lantainya dibaca dari nama mesin kasir:
-                    <code>JKTTHM-DL101</code> dan <code>JKTTHM-ML102</code> sama-sama Lantai 1,
-                    <code>JKTTHM-DGF02</code> Lantai GF. Mesin yang namanya tidak mengikuti
-                    pola itu masuk baris &ldquo;Tidak terpetakan&rdquo; &mdash; sengaja
-                    dibiarkan kelihatan, bukan dipaksa masuk ke lantai yang salah.</p>
-                <div id="chart-scan-lantai" class="bar-chart"></div>
-                <div class="tabel-bungkus"><table id="tabelScanLantai"></table></div>
-            </section>
-
             <div class="grid-2">
                 <section class="panel">
-                    <h2>Rata-rata per Jam Buka</h2>
-                    <p class="ket">Jam mana pelayanan paling lambat. Berguna untuk menentukan
-                        jumlah kasir per shift. Angka di kanan tiap batang adalah jumlah
-                        transaksinya &mdash; jam dengan transaksi sedikit wajar terlihat
-                        ekstrem.</p>
-                    <div id="chart-scan-jam" class="bar-chart"></div>
+                    <h2>Sebaran</h2>
+                    <div id="chart-scan-sebaran" class="bar-chart"></div>
                 </section>
                 <section class="panel">
-                    <h2>Rata-rata per Hari</h2>
-                    <p class="ket">Senin sampai Minggu, untuk melihat pola akhir pekan.</p>
+                    <h2>Per Hari</h2>
                     <div id="chart-scan-hari" class="bar-chart"></div>
                 </section>
             </div>
 
-            <section class="panel">
-                <h2>Rata-rata per Mesin Kasir</h2>
-                <p class="ket">20 mesin paling lambat, minimal 20 transaksi. Mesin yang
-                    konsisten lebih lambat biasanya soal perangkat atau tata letak meja,
-                    bukan orang yang menjaganya.</p>
-                <div id="chart-scan-terminal" class="bar-chart"></div>
+            <section class="panel panel-tren">
+                <h2>Per Bulan</h2>
+                <div id="chart-scan-bulan" class="wadah-chart"></div>
             </section>
 
             <section class="panel">
-                <h2>Ringkasan per Lokasi</h2>
-                <div class="tabel-bungkus"><table id="tabelScanLokasi"></table></div>
+                <h2>Per Jam</h2>
+                <div id="chart-scan-jam" class="bar-chart"></div>
             </section>
 
             <section class="panel">
-                <h2>Pembanding dengan Laporan Finance</h2>
-                <p class="ket">Finance menghitung rata-rata dari tarikan Odoo tanpa membuang
-                    apa pun, jadi struk janggal ikut terhitung di sana. Kolom kanan dihitung
-                    dengan cara yang sama persis supaya angkanya bisa diadu langsung; kolom
-                    kiri adalah angka yang dipakai di seluruh halaman ini. Selisihnya kecil,
-                    jadi kesimpulan finance selama ini tidak berubah &mdash; yang berubah
-                    hanya sekarang kelihatan dari mana bedanya.</p>
-                <div class="tabel-bungkus"><table id="tabelScanBanding"></table></div>
+                <h2>Per POS</h2>
+                <div class="tabel-bungkus"><table id="tabelScanPos"></table></div>
             </section>
         </div>
 

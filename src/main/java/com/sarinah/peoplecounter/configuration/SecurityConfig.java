@@ -73,6 +73,7 @@ public class SecurityConfig {
             "/sales",
             "/api/dashboard",
             "/api/scantime",
+            "/api/scantime/export",
             "/css/**",
             "/js/**",
 

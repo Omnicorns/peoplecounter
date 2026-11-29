@@ -181,4 +181,54 @@ public class KonfigurasiDatabase {
     public NamedParameterJdbcTemplate jdbcOsTicket(@Qualifier("dsOsTicket") DataSource ds) {
         return new NamedParameterJdbcTemplate(ds);
     }
+
+    /* =====================================================================
+       4. POSTGRES ODOO -- dibaca langsung untuk tab Lama Pelayanan
+
+       Ini database PRODUKSI Odoo, jadi koneksinya dikunci tiga lapis:
+         - read-only di tingkat koneksi, jadi tidak ada perintah tulis yang
+           bisa lolos meskipun ada salah ketik di kode;
+         - statement_timeout, supaya query yang macet diputus Postgres sendiri
+           dan tidak menahan kasir yang sedang bertransaksi;
+         - pool dua koneksi saja.
+       Pakailah user database yang memang hanya punya hak SELECT.
+
+       Sikapnya sama dengan osTicket: kalau saklarnya mati, bean-nya tidak
+       dibuat. Yang memakainya menyuntik lewat ObjectProvider, jadi aplikasi
+       tetap start dan tab itu menampilkan pesan bahwa koneksinya belum diatur.
+       ===================================================================== */
+
+    @Bean
+    @ConfigurationProperties("odoo.datasource")
+    public DataSourceProperties propOdoo() {
+        return new DataSourceProperties();
+    }
+
+    @Bean(name = "dsOdoo")
+    @ConditionalOnProperty(name = "odoo.datasource.enabled", havingValue = "true")
+    public DataSource dsOdoo(
+            @Qualifier("propOdoo") DataSourceProperties prop,
+            @Value("${odoo.datasource.hikari.maximum-pool-size:2}") int ukuranPool,
+            @Value("${odoo.datasource.batas-query-detik:120}") int batasDetik) {
+
+        HikariDataSource ds = prop.initializeDataSourceBuilder()
+                .type(HikariDataSource.class)
+                .build();
+        ds.setPoolName("odoo");
+        ds.setMaximumPoolSize(ukuranPool);
+        ds.setMinimumIdle(0);
+        ds.setConnectionTimeout(30_000);
+        ds.setIdleTimeout(300_000);
+        ds.setMaxLifetime(1_800_000);
+        ds.setReadOnly(true);
+        ds.setConnectionInitSql("SET statement_timeout = " + (batasDetik * 1000));
+        log.info("Koneksi Postgres Odoo (read-only): {}", prop.getUrl());
+        return ds;
+    }
+
+    @Bean(name = "jdbcOdoo")
+    @ConditionalOnProperty(name = "odoo.datasource.enabled", havingValue = "true")
+    public NamedParameterJdbcTemplate jdbcOdoo(@Qualifier("dsOdoo") DataSource ds) {
+        return new NamedParameterJdbcTemplate(ds);
+    }
 }

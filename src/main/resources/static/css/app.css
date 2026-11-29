@@ -215,17 +215,6 @@ body {
 }
 .panel h2 { margin: 0 0 3px; font-size: 15.5px; font-weight: 600; }
 .ket { margin: 0 0 13px; color: var(--teks-2); font-size: 12.5px; }
-
-/* Catatan penjelas di dalam panel: dibedakan dari keterangan biasa karena
-   isinya definisi istilah, bukan keterangan sambil lalu. */
-.ket.catatan {
-    background: var(--latar-2, #F6F7F9);
-    border-left: 3px solid var(--aksen, #2563EB);
-    border-radius: 0 6px 6px 0;
-    padding: 11px 14px;
-    margin: 0 0 16px;
-    line-height: 1.65;
-}
 .panel-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
 .tombol-grup { display: flex; gap: 8px; flex-shrink: 0; }
 
@@ -504,6 +493,5 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 1
 .sumber-lambat { display: block; color: #f0a04b !important; font-size: 10.5px; }
 
 
-/* Baris jumlah di tabel pembanding. */
-tr.total td { border-top: 2px solid var(--garis-kuat, #CBD2DA); }
-th small { display: block; font-weight: 400; opacity: .7; font-size: 11px; }
+/* Tombol berdampingan di kepala panel. */
+.panel-head .aksi { display: flex; gap: 8px; flex-wrap: wrap; }

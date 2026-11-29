@@ -1,11 +1,9 @@
 /* =========================================================================
-   Tab Durasi Pelayanan.
+   Tab Lama Pelayanan.
 
-   Berdiri sendiri, tidak menyentuh app.js. Data diambil dari /api/scantime --
-   bukan /api/dashboard -- dan baru diambil saat tabnya dibuka pertama kali.
-
-   Penyembunyian dan penampilan panelnya tetap diurus app.js, lewat pasangan
-   data-tab="scantime" di menu dan data-panel="scantime" di panel.
+   Berdiri sendiri, tidak menyentuh app.js. Data dari /api/scantime, diambil
+   saat tab dibuka pertama kali. Export Excel lewat /api/scantime/export
+   dengan filter yang sama.
    ========================================================================= */
 (function () {
     var G = window.Grafik;
@@ -17,73 +15,65 @@
 
     var data = null;
     var sedangMuat = false;
-    var filterTerisi = false;
+    var tahunTerisi = false;
 
     var elKpi   = document.getElementById('kpiScan');
     var elPesan = document.getElementById('scanPesan');
     var fTahun  = document.getElementById('stTahun');
     var fBulan  = document.getElementById('stBulan');
-    var fLokasi = document.getElementById('stLokasi');
+    var fPos    = document.getElementById('stPos');
+    var fKasir  = document.getElementById('stKasir');
 
-    /* Milik app.js, letaknya di luar semua panel tab. Filter dan KPI POS tidak
-       berlaku di sini -- tab ini punya filter dan KPI-nya sendiri. */
+    /* Milik app.js, di luar semua panel: filter dan KPI POS tidak berlaku di sini. */
     var milikPos = [document.getElementById('kpiBaris'),
                     document.getElementById('formFilter')];
 
     var BULAN = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
                  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
 
-    /* ---------------- tampilan durasi ---------------- */
+    /* ---------------- format ---------------- */
 
-    /* Satuan kolom sumbernya ditentukan server lewat meta.satuan -- menit untuk
-       scan_time_min_timee_order. Dua angka di belakang koma, bukan satu: angka
-       pembanding dari finance pun dua desimal (2,25 menit), dan dengan satu
-       desimal selisih yang nyata jadi tidak kelihatan. */
+    function tetap(v, n) {
+        return v.toLocaleString('id-ID', { minimumFractionDigits: n, maximumFractionDigits: n });
+    }
+
     function durasi(v) {
-        if (v === null || v === undefined || isNaN(v)) return '-';
-        var satuan = (data && data.meta && data.meta.satuan) || 'menit';
-        if (satuan === 'detik') {
-            if (v < 60) return G.desimal(v, 1) + ' dtk';
-            var m = Math.floor(v / 60), d = Math.round(v % 60);
-            return m + ' mnt ' + (d < 10 ? '0' : '') + d + ' dtk';
-        }
-        if (v <= 0) return '-';
-        if (v < 1)    return Math.round(v * 60) + ' dtk';
-        /* Lewat satu jam, menit sudah tidak terbaca sebagai lama pelayanan.
-           Ditampilkan sebagai jam supaya ketara itu struk yang ditinggalkan. */
+        if (v === null || v === undefined || isNaN(v) || v <= 0) return '-';
+        if (v < 1)   return Math.round(v * 60) + ' dtk';
         if (v >= 60) return tetap(v / 60, 1) + ' jam';
         return tetap(v, 2) + ' mnt';
     }
 
-    /* Desimalnya dipaksa tetap, tidak seperti G.desimal yang membuang nol di
-       belakang: di tabel pembanding, 2,30 dan 2,3 harus sejajar di kolomnya. */
-    function tetap(v, n) {
-        return v.toLocaleString('id-ID',
-                { minimumFractionDigits: n, maximumFractionDigits: n });
+    function persen(v) {
+        return (v === null || v === undefined || isNaN(v)) ? '-' : tetap(v, 1) + '%';
     }
 
-    function persen(v) {
-        if (v === null || v === undefined || isNaN(v)) return '-';
-        return G.desimal(v, 1) + '%';
+    function aman(s) {
+        return String(s).replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+        });
     }
 
     /* ---------------- pengambilan ---------------- */
 
-    function alamat(paksa) {
+    function filter() {
         var p = new URLSearchParams();
-        if (fTahun  && fTahun.value)  p.set('tahun',  fTahun.value);
-        if (fBulan  && fBulan.value)  p.set('bulan',  fBulan.value);
-        if (fLokasi && fLokasi.value) p.set('lokasi', fLokasi.value);
-        if (paksa) p.set('muatUlang', 'true');
-        return '/api/scantime?' + p.toString();
+        if (fTahun && fTahun.value) p.set('tahun', fTahun.value);
+        if (fBulan && fBulan.value) p.set('bulan', fBulan.value);
+        if (fPos   && fPos.value)   p.set('pos',   fPos.value);
+        if (fKasir && fKasir.value) p.set('kasir', fKasir.value);
+        return p;
     }
 
     function muat(paksa) {
         if (sedangMuat) return;
         sedangMuat = true;
-        pesan('Menghitung durasi pelayanan…', false);
+        pesan('Memuat…', false);
 
-        fetch(alamat(paksa), { headers: { 'Accept': 'application/json' } })
+        var p = filter();
+        if (paksa) p.set('muatUlang', 'true');
+
+        fetch('/api/scantime?' + p.toString(), { headers: { 'Accept': 'application/json' } })
             .then(function (r) {
                 if (!r.ok) throw new Error('HTTP ' + r.status);
                 return r.json();
@@ -98,7 +88,7 @@
             })
             .catch(function (e) {
                 sedangMuat = false;
-                pesan('Tidak bisa menghubungi server aplikasi. ' + e.message, true);
+                pesan('Server tidak bisa dihubungi. ' + e.message, true);
             });
     }
 
@@ -111,92 +101,73 @@
 
     /* ---------------- filter ---------------- */
 
+    function isiPilihan(el, semua, daftar) {
+        if (!el) return;
+        var dipilih = el.value;
+        /* Pilihan yang sedang aktif tetap dipertahankan meskipun tidak ada di
+           daftar baru, supaya filter tidak terlepas diam-diam. */
+        if (dipilih && daftar.indexOf(dipilih) < 0) daftar = [dipilih].concat(daftar);
+        el.innerHTML = '<option value="">' + semua + '</option>'
+            + daftar.map(function (x) {
+                return '<option value="' + aman(x) + '"' + (x === dipilih ? ' selected' : '')
+                     + '>' + aman(x) + '</option>';
+            }).join('');
+    }
+
     function isiFilter() {
         var p = data.pilihan, m = data.meta;
 
-        if (fTahun && !filterTerisi) {
-            fTahun.innerHTML = (p.tahun || []).map(function (t) {
-                return '<option value="' + t + '"'
-                     + (String(t) === String(m.tahun) ? ' selected' : '') + '>' + t + '</option>';
-            }).join('');
-        }
-        if (fBulan && !filterTerisi) {
-            var h = '<option value="">Semua bulan</option>';
-            for (var i = 0; i < 12; i++) {
-                h += '<option value="' + (i + 1) + '">' + BULAN[i] + '</option>';
-            }
-            fBulan.innerHTML = h;
-        }
-        if (fLokasi) {
-            var dipilih = fLokasi.value;
-            fLokasi.innerHTML = '<option value="">Semua lokasi</option>'
-                + (p.lokasi || []).map(function (x) {
-                    return '<option value="' + x + '"'
-                         + (x === dipilih ? ' selected' : '') + '>' + x + '</option>';
+        if (!tahunTerisi) {
+            if (fTahun) {
+                fTahun.innerHTML = (p.tahun || []).map(function (t) {
+                    return '<option value="' + t + '"'
+                         + (String(t) === String(m.tahun) ? ' selected' : '') + '>' + t + '</option>';
                 }).join('');
+            }
+            if (fBulan) {
+                var h = '<option value="">Semua</option>';
+                for (var i = 0; i < 12; i++) h += '<option value="' + (i + 1) + '">' + BULAN[i] + '</option>';
+                fBulan.innerHTML = h;
+            }
+            tahunTerisi = true;
         }
-        filterTerisi = true;
+        isiPilihan(fPos,   'Semua', (p.pos   || []).slice());
+        isiPilihan(fKasir, 'Semua', (p.kasir || []).slice());
 
-        var waktu = document.getElementById('scanWaktu');
-        if (waktu) waktu.textContent = m.waktuAmbil;
-
-        var batas = document.getElementById('scanBatas');
-        if (batas) batas.textContent = G.desimal(m.batas, 0);
+        var w = document.getElementById('scanWaktu');
+        if (w) w.textContent = m.waktuAmbil;
+        var b = document.getElementById('scanBatas');
+        if (b) b.textContent = G.desimal(m.batas, 0);
     }
 
     /* ---------------- gambar ---------------- */
+
+    function batangDurasi(id, isi, warna) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        G.batang(el, isi || [], {
+            warna: warna,
+            format:     function (x) { return durasi(x.nilai); },
+            keterangan: function (x) { return G.angka(x.struk) + ' trx'; },
+            tip: function (x) {
+                return '<b>' + aman(x.label) + '</b><br>' + durasi(x.nilai)
+                     + '<br>' + G.angka(x.struk) + ' transaksi';
+            }
+        });
+    }
 
     function gambar() {
         if (!data) return;
 
         if (elKpi) {
-            elKpi.innerHTML = '';
-            data.kpi.forEach(function (k, i) {
-                var nilai = k.format === 'durasi' ? durasi(k.nilai)
-                          : k.format === 'persen' ? persen(k.nilai)
-                          : G.angka(k.nilai);
-                elKpi.insertAdjacentHTML('beforeend',
-                    '<div class="kpi' + (k.utama ? ' kpi-utama' : '') + ' masuk" style="--tunda:'
-                  + (i * 45) + 'ms">'
-                  +   '<span class="kpi-judul">' + k.judul + '</span>'
-                  +   '<span class="kpi-angka">' + nilai + '</span>'
-                  + '</div>');
-            });
-        }
-
-        var wJam = document.getElementById('chart-scan-jam');
-        if (wJam) {
-            G.batang(wJam, data.jam || [], {
-                warna: '#1D9E75',
-                format:     function (x) { return durasi(x.nilai); },
-                keterangan: function (x) { return G.angka(x.struk_semua || x.struk) + ' transaksi'; },
-                tip: function (x) {
-                    return '<b>' + x.label + '</b><br>rata-rata ' + durasi(x.nilai)
-                         + '<br>' + G.angka(x.struk_semua || x.struk) + ' transaksi';
-                }
-            });
-        }
-
-        var wTren = document.getElementById('chart-scan-tren');
-        if (wTren) {
-            G.kolomTren(wTren, data.tren || { label: [], total: [], seri: [] }, {
-                format: durasi,
-                sumbu:  function (x) { return G.desimal(x, 1); },
-                judul:  'Rata-rata'
-            });
-        }
-
-        var wHari = document.getElementById('chart-scan-hari');
-        if (wHari) {
-            G.batang(wHari, data.hari || [], {
-                warna: '#7F77DD',
-                format:     function (x) { return durasi(x.nilai); },
-                keterangan: function (x) { return G.angka(x.struk_semua || x.struk) + ' transaksi'; },
-                tip: function (x) {
-                    return '<b>' + x.label + '</b><br>rata-rata ' + durasi(x.nilai)
-                         + '<br>' + G.angka(x.struk_semua || x.struk) + ' transaksi';
-                }
-            });
+            elKpi.innerHTML = data.kpi.map(function (k, i) {
+                var v = k.format === 'durasi' ? durasi(k.nilai)
+                      : k.format === 'persen' ? persen(k.nilai)
+                      : G.angka(k.nilai);
+                return '<div class="kpi' + (k.utama ? ' kpi-utama' : '') + ' masuk" style="--tunda:'
+                     + (i * 45) + 'ms"><span class="kpi-judul">' + aman(k.judul) + '</span>'
+                     + '<span class="kpi-angka">' + v + '</span></div>';
+            }).join('');
         }
 
         var wSebar = document.getElementById('chart-scan-sebaran');
@@ -204,137 +175,95 @@
             G.batang(wSebar, data.sebaran || [], {
                 warna: '#D4537E',
                 format:     function (x) { return G.angka(x.struk); },
-                keterangan: function (x) { return G.desimal(x.persen, 1) + '%'; },
+                keterangan: function (x) { return persen(x.persen); },
                 tip: function (x) {
-                    return '<b>' + x.label + '</b><br>' + G.angka(x.struk) + ' transaksi<br>'
-                         + G.desimal(x.persen, 1) + '% dari total';
+                    return '<b>' + aman(x.label) + '</b><br>' + G.angka(x.struk)
+                         + ' transaksi<br>' + persen(x.persen);
                 }
             });
         }
 
-        var wLantai = document.getElementById('chart-scan-lantai');
-        if (wLantai) {
-            G.batang(wLantai, data.lantai || [], {
-                warna: '#2A8FBD',
-                format:     function (x) { return durasi(x.nilai); },
-                keterangan: function (x) { return G.angka(x.struk_semua) + ' transaksi'; },
-                tip: function (x) {
-                    return '<b>' + x.label + '</b><br>rata-rata ' + durasi(x.nilai)
-                         + '<br>' + G.angka(x.struk_semua) + ' transaksi'
-                         + (x.pencilan ? '<br>' + G.angka(x.pencilan) + ' struk janggal' : '');
-                }
+        batangDurasi('chart-scan-hari', data.hari, '#7F77DD');
+        batangDurasi('chart-scan-jam',  data.jam,  '#1D9E75');
+
+        var wBulan = document.getElementById('chart-scan-bulan');
+        if (wBulan) {
+            G.kolomTren(wBulan, data.bulan || { label: [], total: [], seri: [] }, {
+                format: durasi,
+                sumbu:  function (x) { return G.desimal(x, 1); },
+                judul:  'Rata-rata'
             });
         }
 
-        var wTerm = document.getElementById('chart-scan-terminal');
-        if (wTerm) {
-            G.batang(wTerm, data.terminal || [], {
-                warna: '#BA7517',
-                format:     function (x) { return durasi(x.nilai); },
-                keterangan: function (x) { return G.angka(x.struk_semua || x.struk) + ' transaksi'; },
-                tip: function (x) {
-                    return '<b>' + x.label + '</b><br>rata-rata ' + durasi(x.nilai)
-                         + '<br>' + G.angka(x.struk_semua || x.struk) + ' transaksi'
-                         + '<br>paling lama ' + durasi(x.terlama);
-                }
-            });
-        }
-
-        tabel();
+        tabelPos();
     }
 
-    /* Satu kolom rata-rata saja di sini, yang sudah bersih dari struk janggal.
-       Angka cara finance ada di panel pembanding sendiri -- dua kolom rata-rata
-       berdampingan tanpa keterangan cuma bikin orang bertanya mana yang benar. */
-    var KOLOM = '<thead><tr><th>%s</th><th class="ka">Transaksi</th>'
-              + '<th class="ka">Rata-rata</th><th class="ka">Tercepat</th>'
-              + '<th class="ka">Terlama</th><th class="ka">Struk Janggal</th>'
-              + '</tr></thead><tbody>';
-
-    function isiTabel(id, judul, baris) {
-        var t = document.getElementById(id);
+    function tabelPos() {
+        var t = document.getElementById('tabelScanPos');
         if (!t) return;
-        if (!baris || !baris.length) {
-            t.innerHTML = '<tbody><tr><td class="kosong">Tidak ada data</td></tr></tbody>';
-            return;
-        }
-        var h = KOLOM.replace('%s', judul);
-        baris.forEach(function (x) {
-            h += '<tr><td>' + x.label + '</td>'
-               + '<td class="ka num">' + G.angka(x.struk_semua) + '</td>'
-               + '<td class="ka num">' + durasi(x.nilai) + '</td>'
-               + '<td class="ka num">' + durasi(x.tercepat) + '</td>'
-               + '<td class="ka num">' + durasi(x.terlama) + '</td>'
-               + '<td class="ka num">' + G.angka(x.pencilan) + '</td></tr>';
-        });
-        t.innerHTML = h + '</tbody>';
-    }
-
-    /* Pembanding dengan finance. Selisihnya ditulis dalam detik, bukan menit:
-       bedanya di urutan 0,04 menit, yang kalau ditulis sebagai menit terbaca
-       "0,04" dan tidak berarti apa-apa. */
-    function tabelBanding() {
-        var t = document.getElementById('tabelScanBanding');
-        if (!t) return;
-        var baris = data.lantai || [];
+        var baris = data.pos || [];
         if (!baris.length) {
             t.innerHTML = '<tbody><tr><td class="kosong">Tidak ada data</td></tr></tbody>';
             return;
         }
-        var h = '<thead><tr><th>Lantai</th><th class="ka">Transaksi</th>'
-              + '<th class="ka">Rata-rata halaman ini<br><small>tanpa struk janggal</small></th>'
-              + '<th class="ka">Cara finance<br><small>semua struk dihitung</small></th>'
-              + '<th class="ka">Selisih</th></tr></thead><tbody>';
-        var nT = 0, sT = 0, sF = 0;
+        var batas = G.desimal(data.meta.batas, 0);
+        var h = '<thead><tr><th>POS</th><th class="ka">Transaksi</th><th class="ka">Rata-rata</th>'
+              + '<th class="ka">Tercepat</th><th class="ka">Terlama</th>'
+              + '<th class="ka">&gt; ' + batas + ' mnt</th></tr></thead><tbody>';
         baris.forEach(function (x) {
-            var beda = (x.rata_semua - x.nilai) * 60;
-            nT += x.struk_semua;
-            sT += x.nilai      * x.struk_semua;
-            sF += x.rata_semua * x.struk_semua;
-            h += '<tr><td>' + x.label + '</td>'
-               + '<td class="ka num">' + G.angka(x.struk_semua) + '</td>'
+            h += '<tr><td>' + aman(x.label) + '</td>'
+               + '<td class="ka num">' + G.angka(x.struk) + '</td>'
                + '<td class="ka num">' + durasi(x.nilai) + '</td>'
-               + '<td class="ka num">' + durasi(x.rata_semua) + '</td>'
-               + '<td class="ka num">' + (beda < 0.5 ? 'sama'
-                                          : '+' + G.desimal(beda, 0) + ' dtk') + '</td></tr>';
+               + '<td class="ka num">' + durasi(x.tercepat) + '</td>'
+               + '<td class="ka num">' + durasi(x.terlama) + '</td>'
+               + '<td class="ka num">' + G.angka(x.janggal) + '</td></tr>';
         });
-        if (nT) {
-            var bedaT = (sF / nT - sT / nT) * 60;
-            h += '<tr class="total"><td><strong>Semua lantai</strong></td>'
-               + '<td class="ka num"><strong>' + G.angka(nT) + '</strong></td>'
-               + '<td class="ka num"><strong>' + durasi(sT / nT) + '</strong></td>'
-               + '<td class="ka num"><strong>' + durasi(sF / nT) + '</strong></td>'
-               + '<td class="ka num"><strong>' + (bedaT < 0.5 ? 'sama'
-                                          : '+' + G.desimal(bedaT, 0) + ' dtk')
-               + '</strong></td></tr>';
-        }
         t.innerHTML = h + '</tbody>';
     }
 
-    function tabel() {
-        isiTabel('tabelScanLantai', 'Lantai', data.lantai);
-        isiTabel('tabelScanLokasi', 'Lokasi', data.lokasi);
-        tabelBanding();
+    /* ---------------- export ---------------- */
+
+    function exportExcel() {
+        var tombol = document.getElementById('scanExport');
+        if (tombol) { tombol.disabled = true; tombol.textContent = 'Menyiapkan…'; }
+
+        fetch('/api/scantime/export?' + filter().toString())
+            .then(function (r) {
+                if (!r.ok) return r.text().then(function (t) { throw new Error(t || ('HTTP ' + r.status)); });
+                var cd = r.headers.get('Content-Disposition') || '';
+                var m  = /filename="([^"]+)"/.exec(cd);
+                return r.blob().then(function (b) { return { blob: b, nama: m ? m[1] : 'lama-pelayanan.xlsx' }; });
+            })
+            .then(function (x) {
+                var url = URL.createObjectURL(x.blob);
+                var a = document.createElement('a');
+                a.href = url;
+                a.download = x.nama;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+            })
+            .catch(function (e) { pesan('Export gagal: ' + e.message, true); })
+            .then(function () {
+                if (tombol) { tombol.disabled = false; tombol.textContent = 'Export Excel'; }
+            });
     }
 
     /* ---------------- bagian milik POS ---------------- */
 
     function aturMilikPos() {
         var disini = !panel.classList.contains('tersembunyi');
-        milikPos.forEach(function (el) {
-            if (el) el.classList.toggle('tersembunyi', disini);
-        });
+        milikPos.forEach(function (el) { if (el) el.classList.toggle('tersembunyi', disini); });
     }
 
     if (window.MutationObserver) {
-        new MutationObserver(aturMilikPos)
-            .observe(panel, { attributes: true, attributeFilter: ['class'] });
+        new MutationObserver(aturMilikPos).observe(panel, { attributes: true, attributeFilter: ['class'] });
     }
     aturMilikPos();
 
     /* ---------------- pemicu ---------------- */
 
-    /* Diambil saat tab dibuka pertama kali, bukan saat halaman dimuat. */
     tautan.addEventListener('click', function () {
         setTimeout(function () {
             aturMilikPos();
@@ -345,23 +274,25 @@
 
     Array.prototype.forEach.call(
         document.querySelectorAll('#tabBar a:not([data-tab="scantime"])'),
-        function (a) {
-            a.addEventListener('click', function () { setTimeout(aturMilikPos, 0); });
-        });
+        function (a) { a.addEventListener('click', function () { setTimeout(aturMilikPos, 0); }); });
 
-    /* Kalau tab ini yang tersimpan terakhir kali, panelnya sudah terbuka saat
-       halaman dimuat -- tidak ada klik yang menunggu. */
-    if (!panel.classList.contains('tersembunyi')) {
-        setTimeout(function () { muat(false); }, 300);
-    }
+    if (!panel.classList.contains('tersembunyi')) setTimeout(function () { muat(false); }, 300);
 
-    ['stTahun', 'stBulan', 'stLokasi'].forEach(function (id) {
+    /* Ganti tahun: daftar POS dan kasir tahun lalu belum tentu ada tahun ini. */
+    if (fTahun) fTahun.addEventListener('change', function () {
+        if (fPos)   fPos.value = '';
+        if (fKasir) fKasir.value = '';
+        muat(false);
+    });
+    ['stBulan', 'stPos', 'stKasir'].forEach(function (id) {
         var el = document.getElementById(id);
         if (el) el.addEventListener('change', function () { muat(false); });
     });
 
-    var tombol = document.getElementById('scanMuatUlang');
-    if (tombol) tombol.addEventListener('click', function () { muat(true); });
+    var tMuat = document.getElementById('scanMuatUlang');
+    if (tMuat) tMuat.addEventListener('click', function () { muat(true); });
+    var tExport = document.getElementById('scanExport');
+    if (tExport) tExport.addEventListener('click', exportExcel);
 
     var jeda = null;
     window.addEventListener('resize', function () {
