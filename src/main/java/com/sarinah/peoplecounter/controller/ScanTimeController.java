@@ -79,14 +79,20 @@ public class ScanTimeController {
         hasil.put("pilihan", pilihan);
 
         Map<String, Object> r = scan.ringkasan(s, f);
+        double ambang = ((Number) r.get("ambang_cepat")).doubleValue();
+
         List<Map<String, Object>> kpi = new ArrayList<>();
-        kpi.add(kartu("Rata-rata Pelayanan", r.get("rata"),       "durasi", true));
-        kpi.add(kartu("Jumlah Struk",        r.get("struk"),      "angka",  false));
-        kpi.add(kartu("Jumlah Kasir",        r.get("jml_kasir"),  "angka",  false));
-        kpi.add(kartu("Lokasi",              r.get("jml_lokasi"), "angka",  false));
-        kpi.add(kartu("Terlama",             r.get("terlama"),    "durasi", false));
-        kpi.add(kartu("Pencilan Dibuang",    r.get("pencilan"),   "angka",  false));
+        kpi.add(kartu("Rata-rata Pelayanan",  r.get("rata"),         "durasi", true));
+        kpi.add(kartu("Rata-rata Apa Adanya", r.get("rata_semua"),   "durasi", false));
+        kpi.add(kartu("Selesai ≤ " + bulat(ambang) + " " + scan.satuan(),
+                                              r.get("persen_cepat"), "persen", false));
+        kpi.add(kartu("Jumlah Struk",         r.get("struk_semua"),  "angka",  false));
+        kpi.add(kartu("Terlama",              r.get("terlama"),      "durasi", false));
+        kpi.add(kartu("Jumlah Kasir",         r.get("jml_kasir"),    "angka",  false));
+        kpi.add(kartu("Lantai",               r.get("jml_lantai"),   "angka",  false));
+        kpi.add(kartu("Pencilan Dibuang",     r.get("pencilan"),     "angka",  false));
         hasil.put("kpi", kpi);
+        hasil.put("ringkas", r);
 
         /* Nama kasir sengaja tidak dikeluarkan. Dashboard ini terbuka tanpa
            login, dan kecepatan kerja orang bukan hal yang pantas dipajang di
@@ -95,6 +101,7 @@ public class ScanTimeController {
         hasil.put("jam",      scan.perJam(s, f));
         hasil.put("hari",     scan.perHari(s, f));
         hasil.put("sebaran",  scan.sebaran(s, f));
+        hasil.put("lantai",   scan.perLantai(s, f));
         hasil.put("terminal", scan.perTerminal(s, f, MIN_STRUK, 20));
         hasil.put("lokasi",   scan.perLokasi(s, f));
 
@@ -114,6 +121,10 @@ public class ScanTimeController {
         List<Integer> hasil = new ArrayList<>();
         for (int t = Math.max(sekarang, th); t >= mulai - 2; t--) hasil.add(t);
         return hasil;
+    }
+
+    private static String bulat(double v) {
+        return String.valueOf(Math.round(v));
     }
 
     private Map<String, Object> kartu(String judul, Object nilai, String format, boolean utama) {

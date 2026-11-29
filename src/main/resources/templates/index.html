@@ -264,9 +264,12 @@
                     <div>
                         <h2>Durasi Pelayanan Kasir</h2>
                         <p class="ket">Dari kolom <code>scan_time_min_timee_order</code> di
-                            <code>pos_order</code>. Rata-rata dihitung tanpa transaksi yang
-                            melewati batas wajar &mdash; kasir yang membuka transaksi lalu
-                            meninggalkannya tidak ikut menggeser angkanya.
+                            <code>pos_order</code>, satuannya menit. Dua rata-rata ditampilkan
+                            berdampingan: <strong>apa adanya</strong>, yang sama dengan tarikan
+                            Odoo milik finance, dan <strong>tanpa pencilan</strong>, yang
+                            membuang transaksi di atas <span id="scanBatas">&mdash;</span> menit
+                            &mdash; struk yang dibuka lalu ditinggalkan, bukan pelanggan yang
+                            benar-benar dilayani selama itu.
                             Terakhir diambil <span id="scanWaktu">&mdash;</span></p>
                     </div>
                     <button class="btn" type="button" id="scanMuatUlang">Ambil ulang</button>
@@ -321,20 +324,31 @@
                 </section>
             </div>
 
-            <div class="grid-2">
-                <section class="panel">
-                    <h2>Durasi per Terminal Kasir</h2>
-                    <p class="ket">20 teratas, minimal 20 struk. Mesin yang konsisten lebih
-                        lambat biasanya soal perangkat atau tata letak, bukan orangnya.</p>
-                    <div id="chart-scan-terminal" class="bar-chart"></div>
-                </section>
-                <section class="panel">
-                    <h2>Ringkas per Lokasi</h2>
-                    <p class="ket">Kolom pencilan menunjukkan berapa transaksi yang dibuang
-                        dari perhitungan rata-rata.</p>
-                    <div class="tabel-bungkus"><table id="tabelScanLokasi"></table></div>
-                </section>
-            </div>
+            <section class="panel">
+                <h2>Durasi per Lantai</h2>
+                <p class="ket">Sumbu yang dipakai finance. Lantainya diturunkan dari nama
+                    terminal &mdash; <code>JKTTHM-DL101</code> dan <code>JKTTHM-ML102</code>
+                    sama-sama Lantai 1, <code>JKTTHM-DGF02</code> Lantai GF. Terminal yang
+                    namanya tidak mengikuti pola itu masuk &ldquo;Tidak terpetakan&rdquo;
+                    alih-alih dipaksa ke lantai yang salah.</p>
+                <div id="chart-scan-lantai" class="bar-chart"></div>
+                <div class="tabel-bungkus"><table id="tabelScanLantai"></table></div>
+            </section>
+
+            <section class="panel">
+                <h2>Durasi per Terminal Kasir</h2>
+                <p class="ket">20 teratas, minimal 20 struk. Mesin yang konsisten lebih
+                    lambat biasanya soal perangkat atau tata letak, bukan orangnya.</p>
+                <div id="chart-scan-terminal" class="bar-chart"></div>
+            </section>
+
+            <section class="panel">
+                <h2>Ringkas per Lokasi</h2>
+                <p class="ket">Kolom pencilan menunjukkan berapa transaksi yang dibuang dari
+                    perhitungan rata-rata. Selisih antara dua kolom rata-rata seluruhnya
+                    berasal dari transaksi itu.</p>
+                <div class="tabel-bungkus"><table id="tabelScanLokasi"></table></div>
+            </section>
         </div>
 
 <!--        <footer>-->

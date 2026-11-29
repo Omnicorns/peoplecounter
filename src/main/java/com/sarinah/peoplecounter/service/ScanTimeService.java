@@ -15,14 +15,24 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Durasi pelayanan kasir, dari kolom scan_time_min_timee_order di pos_order.
+ *
+ * SATUAN KOLOMNYA MENIT, bukan detik. Terbukti dari tarikan Odoo yang dipakai
+ * finance (Average_Lama_Transaksi_Store_Thamrin_per_Floor.xlsx): kolom "Scan
+ * Time - Time Order" di sana berisi angka seperti 2,0166667 dan 25,6166667,
+ * dan rata-rata seluruh 84.156 barisnya 2,2536567010472615 -- sama sampai
+ * belasan angka di belakang koma dengan Grand Total pivot finance. Nilai
+ * sebesar itu mustahil detik untuk satu transaksi ritel.
  *
  * POLANYA SAMA DENGAN DataService: sekali ambil, simpan di memori, semua panel
  * dihitung dari situ, dan permintaan dari browser tidak pernah menunggu
@@ -30,17 +40,23 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * memori dan tidak perlu -- melainkan hasil agregat. Untuk setahun penuh
  * totalnya belasan ribu baris.
  *
- * KENAPA RATA-RATA BERBATAS, BUKAN MEDIAN
- * Median memang lebih tahan pencilan, tapi tidak bisa dijumlahkan. Median
- * Januari dan median Februari tidak bisa digabung menjadi median dua bulan,
- * jadi filter "semua bulan" akan memaksa query ulang ke database untuk tiap
- * kombinasi filter -- persis yang membuat dashboard ini dulu kena 504.
+ * DUA RATA-RATA, SENGAJA
+ * Finance memakai rata-rata lugas tanpa membuang apa pun, jadi angkanya ikut
+ * terbawa transaksi yang lupa ditutup -- di berkas itu ada satu struk 1.080
+ * menit, delapan belas jam. Rata-rata seperti itu benar sebagai angka, tapi
+ * tidak menggambarkan lama pelayanan. Karena itu keduanya dihitung:
  *
- * Yang dipakai: jumlah dan total durasi, keduanya menjumlah dengan benar di
- * rollup mana pun, sehingga rata-ratanya tetap tepat. Pencilan ditangani
- * dengan BATAS ATAS: transaksi yang durasinya melewati batas tidak ikut
- * dihitung rata-ratanya, tapi tetap dicacah terpisah supaya kelihatan berapa
- * banyak yang dibuang dan kenapa.
+ *   rata_semua  -- semua transaksi, angka yang harus sama dengan finance
+ *   rata        -- membuang yang di atas batas, angka yang menggambarkan lapangan
+ *
+ * Keduanya dari jumlah dan total, yang menjumlah dengan benar di rollup mana
+ * pun, jadi filter apa pun tidak memaksa query ulang.
+ *
+ * KENAPA BUKAN MEDIAN
+ * Median lebih tahan pencilan, tapi tidak bisa dijumlahkan: median Januari dan
+ * median Februari tidak bisa digabung jadi median dua bulan. Filter "semua
+ * bulan" akan memaksa query ulang untuk tiap kombinasi -- persis yang dulu
+ * membuat dashboard ini kena 504.
  *
  * NAMA KASIR TIDAK PERNAH KELUAR DARI KELAS INI. Grain per kasir dipakai hanya
  * untuk menghitung ada berapa kasir; peringkat siapa paling lambat sengaja
@@ -65,6 +81,9 @@ public class ScanTimeService {
     /** Angka ini jarang berubah dalam sehari, jadi tidak perlu sesering payment. */
     private static final Duration UMUR = Duration.ofHours(3);
 
+    private static final String TAK_TERCATAT  = "Tidak tercatat";
+    private static final String TAK_TERPETAKAN = "Tidak terpetakan";
+
     /* ==========================================================
        potongan SQL yang dipakai berulang
        ==========================================================
@@ -77,11 +96,22 @@ public class ScanTimeService {
     private static final String WIB    = "DATEADD(HOUR, 7, o.date_order)";
     private static final String BULAN  = "DATEPART(MONTH, " + WIB + ")";
     private static final String LOKASI =
-            "ISNULL(NULLIF(LTRIM(RTRIM(o.loc_name)), ''), 'Tidak tercatat')";
+            "ISNULL(NULLIF(LTRIM(RTRIM(o.loc_name)), ''), '" + TAK_TERCATAT + "')";
+    private static final String KASIR =
+            "ISNULL(NULLIF(LTRIM(RTRIM(o.cashier)), ''), '" + TAK_TERCATAT + "')";
+    private static final String TERMINAL =
+            "ISNULL(NULLIF(LTRIM(RTRIM(c.name)), ''), '" + TAK_TERCATAT + "')";
 
     /* 1 Januari 1900 jatuh pada hari Senin, jadi sisa bagi tujuh memberi
        0 = Senin sampai 6 = Minggu. Sengaja tidak memakai DATEPART(WEEKDAY),
-       yang hasilnya berubah mengikuti setelan DATEFIRST tiap koneksi. */
+       yang hasilnya berubah mengikuti setelan DATEFIRST tiap koneksi.
+
+       PERSEN DI SINI PERNAH MELEDAK. Potongan ini mengandung "% 7", dan dulu
+       nama tabel ditempelkan dengan String.formatted() saat permintaan masuk
+       -- printf membaca "% " itu sebagai penanda format dan melempar
+       UnknownFormatConversionException. Karena itu seluruh perakitan SQL di
+       kelas ini memakai penanda #...# dan String.replace, bukan sekali pun
+       formatted(). SQL dan printf tidak boleh bertemu. */
     private static final String HARI =
             "((DATEDIFF(DAY, '19000101', " + WIB + ")) % 7)";
 
@@ -92,75 +122,117 @@ public class ScanTimeService {
               AND o.scan_time_min_timee_order IS NOT NULL
               AND o.scan_time_min_timee_order > 0""";
 
-    /** struk dan total hanya menghitung yang di bawah batas; pencilan dicacah terpisah. */
+    /**
+     * Dua pasang cacah-dan-total: satu apa adanya seperti finance, satu lagi
+     * hanya yang di bawah batas. Pencilan tidak dicacah terpisah karena sudah
+     * bisa dihitung: struk_semua dikurangi struk.
+     */
     private static final String UKURAN = """
+                   COUNT(*)                                        AS struk_semua,
+                   SUM(CAST(o.scan_time_min_timee_order AS float))  AS total_semua,
                    SUM(CASE WHEN o.scan_time_min_timee_order <= :batas THEN 1 ELSE 0 END) AS struk,
                    SUM(CASE WHEN o.scan_time_min_timee_order <= :batas
                             THEN CAST(o.scan_time_min_timee_order AS float) ELSE 0 END)   AS total,
-                   MAX(CAST(o.scan_time_min_timee_order AS float))                        AS maks,
-                   SUM(CASE WHEN o.scan_time_min_timee_order >  :batas THEN 1 ELSE 0 END) AS pencilan""";
+                   MAX(CAST(o.scan_time_min_timee_order AS float))  AS maks,
+                   MIN(CAST(o.scan_time_min_timee_order AS float))  AS mins""";
+
+    private static final String EMBER_CASE = """
+            CASE WHEN o.scan_time_min_timee_order <= :e1 THEN 1
+                 WHEN o.scan_time_min_timee_order <= :e2 THEN 2
+                 WHEN o.scan_time_min_timee_order <= :e3 THEN 3
+                 WHEN o.scan_time_min_timee_order <= :batas THEN 4
+                 ELSE 5 END""";
 
     /* ==========================================================
        lima query
-       ========================================================== */
+       ==========================================================
+       #TABEL# dan #CONFIG# diisi saat pemuatan, dengan replace -- lihat
+       catatan pada HARI di atas soal kenapa bukan formatted(). */
 
     /** Grain terhalus. Dipakai untuk KPI, tren bulanan, dan ringkas per lokasi. */
-    private static final String Q_KASIR = """
-            SELECT %s AS bulan, %s AS lokasi,
-                   ISNULL(NULLIF(LTRIM(RTRIM(o.cashier)), ''), 'Tidak tercatat') AS kasir,
-            %s
-            FROM %%s o
-            %s
-            GROUP BY %s, %s, ISNULL(NULLIF(LTRIM(RTRIM(o.cashier)), ''), 'Tidak tercatat')"""
-            .formatted(BULAN, LOKASI, UKURAN, SARING, BULAN, LOKASI);
+    private static final String Q_KASIR = rakit("""
+            SELECT #BULAN# AS bulan, #LOKASI# AS lokasi, #KASIR# AS kunci,
+            #UKURAN#
+            FROM #TABEL# o
+            #SARING#
+            GROUP BY #BULAN#, #LOKASI#, #KASIR#""");
 
-    private static final String Q_JAM = """
-            SELECT %s AS bulan, %s AS lokasi,
-                   DATEPART(HOUR, %s) AS satuan,
-            %s
-            FROM %%s o
-            %s
-            GROUP BY %s, %s, DATEPART(HOUR, %s)"""
-            .formatted(BULAN, LOKASI, WIB, UKURAN, SARING, BULAN, LOKASI, WIB);
+    private static final String Q_JAM = rakit("""
+            SELECT #BULAN# AS bulan, #LOKASI# AS lokasi,
+                   DATEPART(HOUR, #WIB#) AS kunci,
+            #UKURAN#
+            FROM #TABEL# o
+            #SARING#
+            GROUP BY #BULAN#, #LOKASI#, DATEPART(HOUR, #WIB#)""");
 
-    private static final String Q_HARI = """
-            SELECT %s AS bulan, %s AS lokasi,
-                   %s AS satuan,
-            %s
-            FROM %%s o
-            %s
-            GROUP BY %s, %s, %s"""
-            .formatted(BULAN, LOKASI, HARI, UKURAN, SARING, BULAN, LOKASI, HARI);
+    private static final String Q_HARI = rakit("""
+            SELECT #BULAN# AS bulan, #LOKASI# AS lokasi, #HARI# AS kunci,
+            #UKURAN#
+            FROM #TABEL# o
+            #SARING#
+            GROUP BY #BULAN#, #LOKASI#, #HARI#""");
 
     /** Nama terminal diambil dari POS_Config, yang juga disalin sp_SyncOdoo. */
-    private static final String Q_TERMINAL = """
-            SELECT %s AS bulan, %s AS lokasi,
-                   ISNULL(NULLIF(LTRIM(RTRIM(c.name)), ''), 'Tidak tercatat') AS nama,
-            %s
-            FROM %%s o
-            LEFT JOIN %%s c ON c.id = o.config_id
-            %s
-            GROUP BY %s, %s, ISNULL(NULLIF(LTRIM(RTRIM(c.name)), ''), 'Tidak tercatat')"""
-            .formatted(BULAN, LOKASI, UKURAN, SARING, BULAN, LOKASI);
+    private static final String Q_TERMINAL = rakit("""
+            SELECT #BULAN# AS bulan, #LOKASI# AS lokasi, #TERMINAL# AS kunci,
+            #UKURAN#
+            FROM #TABEL# o
+            LEFT JOIN #CONFIG# c ON c.id = o.config_id
+            #SARING#
+            GROUP BY #BULAN#, #LOKASI#, #TERMINAL#""");
 
     /** Sebaran: lima ember, termasuk satu ember untuk pencilan. */
-    private static final String Q_SEBARAN = """
-            SELECT %s AS bulan, %s AS lokasi,
-                   CASE WHEN o.scan_time_min_timee_order <= :e1 THEN 1
-                        WHEN o.scan_time_min_timee_order <= :e2 THEN 2
-                        WHEN o.scan_time_min_timee_order <= :e3 THEN 3
-                        WHEN o.scan_time_min_timee_order <= :batas THEN 4
-                        ELSE 5 END AS ember,
+    private static final String Q_SEBARAN = rakit("""
+            SELECT #BULAN# AS bulan, #LOKASI# AS lokasi, #EMBER# AS ember,
                    COUNT(*) AS struk
-            FROM %%s o
-            %s
-            GROUP BY %s, %s,
-                   CASE WHEN o.scan_time_min_timee_order <= :e1 THEN 1
-                        WHEN o.scan_time_min_timee_order <= :e2 THEN 2
-                        WHEN o.scan_time_min_timee_order <= :e3 THEN 3
-                        WHEN o.scan_time_min_timee_order <= :batas THEN 4
-                        ELSE 5 END"""
-            .formatted(BULAN, LOKASI, SARING, BULAN, LOKASI);
+            FROM #TABEL# o
+            #SARING#
+            GROUP BY #BULAN#, #LOKASI#, #EMBER#""");
+
+    /** Menempelkan potongan SQL. Bukan format printf -- SQL di sini ada yang berisi '%'. */
+    private static String rakit(String pola) {
+        return pola.replace("#UKURAN#",   UKURAN)
+                   .replace("#SARING#",   SARING)
+                   .replace("#EMBER#",    EMBER_CASE)
+                   .replace("#BULAN#",    BULAN)
+                   .replace("#LOKASI#",   LOKASI)
+                   .replace("#KASIR#",    KASIR)
+                   .replace("#TERMINAL#", TERMINAL)
+                   .replace("#HARI#",     HARI)
+                   .replace("#WIB#",      WIB);
+    }
+
+    private String pakai(String sql) {
+        return sql.replace("#TABEL#", tabel).replace("#CONFIG#", tabelConfig);
+    }
+
+    /* ==========================================================
+       lantai
+       ==========================================================
+       Finance memakai Floor sebagai sumbu utamanya, sementara pos_order hanya
+       punya loc_name -- yang isinya satu nilai untuk seluruh gedung. Lantainya
+       ada di nama terminal: JKTTHM-DL101 dan JKTTHM-ML102 keduanya Lantai 1,
+       JKTTHM-DGF02 Lantai GF. Huruf pertama setelah tanda hubung menandai jenis
+       terminal, bukan lantai, jadi yang dicari token GF atau L+angka.
+
+       Diturunkan di Java, bukan SQL, supaya tidak perlu query keenam dan supaya
+       terminal yang namanya tidak mengikuti pola langsung kelihatan sebagai
+       "Tidak terpetakan" alih-alih diam-diam masuk lantai yang salah. */
+
+    private static final Pattern POLA_LANTAI = Pattern.compile("L\\s*([1-9])");
+
+    static String lantai(String terminal) {
+        if (terminal == null || terminal.isBlank()) return TAK_TERPETAKAN;
+        String t = terminal.trim().toUpperCase(Locale.ROOT);
+        int garis = t.lastIndexOf('-');
+        String kode = (garis >= 0 && garis + 1 < t.length()) ? t.substring(garis + 1) : t;
+        if (kode.contains("GF")) return "Lantai GF";
+        if (kode.contains("LG")) return "Lantai LG";
+        if (kode.contains("UG")) return "Lantai UG";
+        Matcher m = POLA_LANTAI.matcher(kode);
+        if (m.find()) return "Lantai " + m.group(1);
+        return TAK_TERPETAKAN;
+    }
 
     /* ==========================================================
        bean
@@ -173,7 +245,7 @@ public class ScanTimeService {
     private final String satuan;
     private final double e1, e2, e3;
 
-    private final Map<Integer, Snapshot>     isi    = new ConcurrentHashMap<>();
+    private final Map<Integer, Snapshot>      isi    = new ConcurrentHashMap<>();
     private final Map<Integer, AtomicBoolean> sedang = new ConcurrentHashMap<>();
 
     /**
@@ -181,18 +253,22 @@ public class ScanTimeService {
      *                    Bawaannya nama tiga bagian karena jdbcSqlServer
      *                    tersambung ke SARINAHDB sementara pos_order ada di
      *                    SARINAH_ODOO.
-     * @param tabelConfig POS_Config, untuk nama terminal kasir.
+     * @param tabelConfig POS_Config, untuk nama terminal kasir dan lantainya.
      * @param batas       durasi yang dianggap pencilan, dalam satuan kolomnya.
+     *                    Bawaannya 30 menit: di berkas finance hanya 53 dari
+     *                    84.156 struk (0,06%) yang melewatinya, dan yang
+     *                    terlama 1.080 menit -- jelas struk yang lupa ditutup,
+     *                    bukan pelanggan yang dilayani delapan belas jam.
      * @param ember       tiga ambang sebaran, dipisah koma.
-     * @param satuan      hanya label di layar -- "detik" atau "menit".
+     * @param satuan      label di layar: "menit" atau "detik".
      */
     public ScanTimeService(
             @Qualifier("jdbcSqlServer") NamedParameterJdbcTemplate jdbc,
             @Value("${scantime.tabel:SARINAH_ODOO.dbo.pos_order}")  String tabel,
             @Value("${scantime.tabel-config:SARINAH_ODOO.dbo.POS_Config}") String tabelConfig,
-            @Value("${scantime.batas:1800}")   double batas,
-            @Value("${scantime.ember:60,180,300}") String ember,
-            @Value("${scantime.satuan:detik}") String satuan) {
+            @Value("${scantime.batas:30}")       double batas,
+            @Value("${scantime.ember:1,3,5}")    String ember,
+            @Value("${scantime.satuan:menit}")   String satuan) {
         this.jdbc        = jdbc;
         this.tabel       = tabel;
         this.tabelConfig = tabelConfig;
@@ -215,9 +291,10 @@ public class ScanTimeService {
         } catch (Exception ignored) {
             /* jatuh ke bawaan */
         }
+        double[] bawaan = { batas / 30, batas / 10, batas / 6 };
         log.warn("scantime.ember tidak terbaca atau tidak menaik di bawah batas ({}), "
-                + "dipakai 60/180/300.", ember);
-        return new double[] { 60, 180, 300 };
+                + "dipakai {}/{}/{}.", ember, bawaan[0], bawaan[1], bawaan[2]);
+        return bawaan;
     }
 
     public String satuan() { return satuan; }
@@ -230,7 +307,12 @@ public class ScanTimeService {
 
     /** Satu baris agregat. "kunci" isinya kasir, jam, hari, atau nama terminal. */
     public record Baris(int bulan, String lokasi, String kunci,
-                        long struk, double total, double maks, long pencilan) {
+                        long strukSemua, double totalSemua,
+                        long struk, double total,
+                        double maks, double mins) {
+
+        /** Yang melewati batas. Tidak ikut rata-rata, tapi tetap dicatat. */
+        public long pencilan() { return strukSemua - struk; }
     }
 
     public record Ember(int bulan, String lokasi, int ember, long struk) {
@@ -272,12 +354,12 @@ public class ScanTimeService {
         long t0 = System.currentTimeMillis();
         MapSqlParameterSource p = param(tahun);
 
-        List<Baris> kasir    = baris(Q_KASIR.formatted(tabel),    p, "kasir");
-        List<Baris> jam      = baris(Q_JAM.formatted(tabel),      p, "satuan");
-        List<Baris> hari     = baris(Q_HARI.formatted(tabel),     p, "satuan");
-        List<Baris> terminal = baris(Q_TERMINAL.formatted(tabel, tabelConfig), p, "nama");
+        List<Baris> kasir    = baris(Q_KASIR,    p);
+        List<Baris> jam      = baris(Q_JAM,      p);
+        List<Baris> hari     = baris(Q_HARI,     p);
+        List<Baris> terminal = baris(Q_TERMINAL, p);
 
-        List<Ember> sebaran = jdbc.query(Q_SEBARAN.formatted(tabel), p, (rs, n) -> new Ember(
+        List<Ember> sebaran = jdbc.query(pakai(Q_SEBARAN), p, (rs, n) -> new Ember(
                 rs.getInt("bulan"), rs.getString("lokasi"),
                 rs.getInt("ember"), rs.getLong("struk")));
 
@@ -291,15 +373,17 @@ public class ScanTimeService {
         return baru;
     }
 
-    private List<Baris> baris(String sql, MapSqlParameterSource p, String kolomKunci) {
-        return jdbc.query(sql, p, (rs, n) -> new Baris(
+    private List<Baris> baris(String sql, MapSqlParameterSource p) {
+        return jdbc.query(pakai(sql), p, (rs, n) -> new Baris(
                 rs.getInt("bulan"),
                 rs.getString("lokasi"),
-                rs.getString(kolomKunci),
+                rs.getString("kunci"),
+                rs.getLong("struk_semua"),
+                rs.getDouble("total_semua"),
                 rs.getLong("struk"),
                 rs.getDouble("total"),
                 rs.getDouble("maks"),
-                rs.getLong("pencilan")));
+                rs.getDouble("mins")));
     }
 
     private void segarkanDiLatar(int tahun) {
@@ -353,134 +437,124 @@ public class ScanTimeService {
        ========================================================== */
 
     public Map<String, Object> ringkasan(Snapshot s, Filter f) {
-        long struk = 0, pencilan = 0;
-        double total = 0, maks = 0;
+        long struk = 0, strukSemua = 0;
+        double total = 0, totalSemua = 0, maks = 0, mins = Double.MAX_VALUE;
         Set<String> kasir  = new HashSet<>();
         Set<String> lokasi = new HashSet<>();
 
         for (Baris b : s.kasir()) {
             if (!f.cocok(b)) continue;
-            struk    += b.struk();
-            total    += b.total();
-            pencilan += b.pencilan();
-            maks      = Math.max(maks, b.maks());
-            if (b.struk() > 0) kasir.add(b.kunci());
+            struk      += b.struk();
+            total      += b.total();
+            strukSemua += b.strukSemua();
+            totalSemua += b.totalSemua();
+            maks        = Math.max(maks, b.maks());
+            if (b.strukSemua() > 0) {
+                mins = Math.min(mins, b.mins());
+                kasir.add(b.kunci());
+            }
             lokasi.add(b.lokasi());
         }
 
+        Set<String> lantai = new HashSet<>();
+        for (Baris b : s.terminal()) {
+            if (f.cocok(b) && b.strukSemua() > 0) lantai.add(lantai(b.kunci()));
+        }
+
+        /* Berapa persen struk yang selesai dalam e2 -- ambang "cepat". Diambil
+           dari ember, satu-satunya tempat cacah per rentang tersedia. */
+        long cepat = 0, semuaEmber = 0;
+        for (Ember e : s.sebaran()) {
+            if (!f.cocok(e)) continue;
+            if (e.ember() <= 2) cepat += e.struk();
+            semuaEmber += e.struk();
+        }
+
         Map<String, Object> h = new LinkedHashMap<>();
-        h.put("struk",      struk);
-        h.put("rata",       struk == 0 ? 0d : total / struk);
-        h.put("terlama",    maks);
-        h.put("jml_kasir",  kasir.size());
-        h.put("jml_lokasi", lokasi.size());
-        h.put("pencilan",   pencilan);
+        h.put("struk",       struk);
+        h.put("struk_semua", strukSemua);
+        h.put("rata",        struk == 0 ? 0d : total / struk);
+        h.put("rata_semua",  strukSemua == 0 ? 0d : totalSemua / strukSemua);
+        h.put("terlama",     maks);
+        h.put("tercepat",    mins == Double.MAX_VALUE ? 0d : mins);
+        h.put("jml_kasir",   kasir.size());
+        h.put("jml_lokasi",  lokasi.size());
+        h.put("jml_lantai",  lantai.size());
+        h.put("pencilan",    strukSemua - struk);
+        h.put("persen_cepat", semuaEmber == 0 ? 0d : cepat * 100.0 / semuaEmber);
+        h.put("ambang_cepat", e2);
         return h;
     }
 
-    /** Tren rata-rata durasi per bulan. Filter bulan diabaikan -- bulan jadi sumbu. */
+    /**
+     * Tren per bulan, dua garis: tanpa pencilan dan apa adanya. Filter bulan
+     * diabaikan -- bulan jadi sumbu.
+     */
     public Map<String, Object> perBulan(Snapshot s, Filter f) {
-        long[]   struk = new long[13];
-        double[] total = new double[13];
+        long[]   struk = new long[13],   strukSemua = new long[13];
+        double[] total = new double[13], totalSemua = new double[13];
 
         for (Baris b : s.kasir()) {
             if (!f.cocokTanpaBulan(b)) continue;
             int m = b.bulan();
             if (m < 1 || m > 12) continue;
-            struk[m] += b.struk();
-            total[m] += b.total();
+            struk[m]      += b.struk();
+            total[m]      += b.total();
+            strukSemua[m] += b.strukSemua();
+            totalSemua[m] += b.totalSemua();
         }
 
-        List<String> label = new ArrayList<>();
-        List<Double> nilai = new ArrayList<>();
+        List<String> label  = new ArrayList<>();
+        List<Double> nilai  = new ArrayList<>();
+        List<Double> semua  = new ArrayList<>();
+        List<Long>   cacah  = new ArrayList<>();
         for (int m = 1; m <= 12; m++) {
-            if (struk[m] == 0) continue;
+            if (strukSemua[m] == 0) continue;
             label.add(NAMA_BULAN_PENDEK.get(m - 1));
-            nilai.add(total[m] / struk[m]);
+            nilai.add(struk[m] == 0 ? 0d : total[m] / struk[m]);
+            semua.add(totalSemua[m] / strukSemua[m]);
+            cacah.add(strukSemua[m]);
         }
 
         Map<String, Object> seri = new LinkedHashMap<>();
-        seri.put("nama",  "Rata-rata durasi");
+        seri.put("nama",  "Rata-rata tanpa pencilan");
         seri.put("warna", "#2563EB");
         seri.put("nilai", nilai);
 
         Map<String, Object> h = new LinkedHashMap<>();
         h.put("label", label);
-        h.put("total", nilai);
+        h.put("total", semua);                 // garis = angka apa adanya, sejajar finance
         h.put("seri",  List.of(seri));
+        h.put("struk", cacah);
         return h;
     }
 
     /** Rata-rata durasi per jam buka, 00..23. Jam tanpa transaksi dilewati. */
     public List<Map<String, Object>> perJam(Snapshot s, Filter f) {
-        long[]   struk = new long[24];
-        double[] total = new double[24];
-
-        for (Baris b : s.jam()) {
-            if (!f.cocok(b)) continue;
-            int i = angka(b.kunci(), -1);
-            if (i < 0 || i > 23) continue;
-            struk[i] += b.struk();
-            total[i] += b.total();
-        }
-
-        List<Map<String, Object>> hasil = new ArrayList<>();
-        for (int i = 0; i < 24; i++) {
-            if (struk[i] == 0) continue;
-            hasil.add(sel(String.format("%02d:00", i), struk[i], total[i] / struk[i], 0, 0));
-        }
-        return hasil;
+        return deret(s.jam(), f, 24, 0, i -> String.format("%02d:00", i));
     }
 
     /** Senin sampai Minggu, urut, bukan urut besar-kecil. */
     public List<Map<String, Object>> perHari(Snapshot s, Filter f) {
-        long[]   struk = new long[7];
-        double[] total = new double[7];
-
-        for (Baris b : s.hari()) {
-            if (!f.cocok(b)) continue;
-            int i = angka(b.kunci(), -1);
-            if (i < 0 || i > 6) continue;
-            struk[i] += b.struk();
-            total[i] += b.total();
-        }
-
-        List<Map<String, Object>> hasil = new ArrayList<>();
-        for (int i = 0; i < 7; i++) {
-            if (struk[i] == 0) continue;
-            hasil.add(sel(NAMA_HARI.get(i), struk[i], total[i] / struk[i], 0, 0));
-        }
-        return hasil;
+        return deret(s.hari(), f, 7, 0, NAMA_HARI::get);
     }
 
     /** Terminal kasir, diurutkan dari yang paling lambat. */
     public List<Map<String, Object>> perTerminal(Snapshot s, Filter f, int minStruk, int batasBaris) {
-        return kumpulkan(s.terminal(), f, minStruk, batasBaris);
+        return kumpulkan(s.terminal(), f, Baris::kunci, minStruk, batasBaris, true);
+    }
+
+    /** Per lantai, sumbu yang dipakai finance. Diturunkan dari nama terminal. */
+    public List<Map<String, Object>> perLantai(Snapshot s, Filter f) {
+        List<Map<String, Object>> hasil =
+                kumpulkan(s.terminal(), f, b -> lantai(b.kunci()), 0, 99, false);
+        hasil.sort(Comparator.comparing(x -> String.valueOf(x.get("label"))));
+        return hasil;
     }
 
     /** Ringkas per lokasi. Semua lokasi tampil, tanpa ambang minimal. */
     public List<Map<String, Object>> perLokasi(Snapshot s, Filter f) {
-        Map<String, long[]>   cacah = new LinkedHashMap<>();
-        Map<String, double[]> nilai = new LinkedHashMap<>();
-
-        for (Baris b : s.kasir()) {
-            if (!f.cocok(b)) continue;
-            long[] c = cacah.computeIfAbsent(b.lokasi(), x -> new long[2]);
-            c[0] += b.struk();
-            c[1] += b.pencilan();
-            double[] v = nilai.computeIfAbsent(b.lokasi(), x -> new double[2]);
-            v[0] += b.total();
-            v[1]  = Math.max(v[1], b.maks());
-        }
-
-        List<Map<String, Object>> hasil = new ArrayList<>();
-        for (var e : cacah.entrySet()) {
-            long n = e.getValue()[0];
-            double[] v = nilai.get(e.getKey());
-            hasil.add(sel(e.getKey(), n, n == 0 ? 0d : v[0] / n, v[1], e.getValue()[1]));
-        }
-        hasil.sort(Comparator.comparingDouble(x -> -((Number) x.get("nilai")).doubleValue()));
-        return hasil;
+        return kumpulkan(s.kasir(), f, Baris::lokasi, 0, 99, true);
     }
 
     /** Sebaran durasi dalam lima ember. Ember kosong tetap tampil. */
@@ -525,40 +599,83 @@ public class ScanTimeService {
        helper
        ========================================================== */
 
+    /** Deret berindeks tetap: jam 0..23, hari 0..6. Kuncinya angka dalam teks. */
+    private List<Map<String, Object>> deret(List<Baris> sumber, Filter f, int n, int minStruk,
+                                            java.util.function.IntFunction<String> nama) {
+        long[]   struk = new long[n],   strukSemua = new long[n];
+        double[] total = new double[n], totalSemua = new double[n];
+        double[] maks  = new double[n], mins       = new double[n];
+        java.util.Arrays.fill(mins, Double.MAX_VALUE);
+
+        for (Baris b : sumber) {
+            if (!f.cocok(b)) continue;
+            int i = angka(b.kunci(), -1);
+            if (i < 0 || i >= n) continue;
+            struk[i]      += b.struk();
+            total[i]      += b.total();
+            strukSemua[i] += b.strukSemua();
+            totalSemua[i] += b.totalSemua();
+            maks[i]        = Math.max(maks[i], b.maks());
+            if (b.strukSemua() > 0) mins[i] = Math.min(mins[i], b.mins());
+        }
+
+        List<Map<String, Object>> hasil = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            if (strukSemua[i] <= minStruk) continue;
+            hasil.add(sel(nama.apply(i), struk[i], strukSemua[i],
+                    struk[i] == 0 ? 0d : total[i] / struk[i],
+                    totalSemua[i] / strukSemua[i],
+                    maks[i], mins[i] == Double.MAX_VALUE ? 0d : mins[i]));
+        }
+        return hasil;
+    }
+
     private List<Map<String, Object>> kumpulkan(List<Baris> sumber, Filter f,
-                                                int minStruk, int batasBaris) {
+                                                java.util.function.Function<Baris, String> kunci,
+                                                int minStruk, int batasBaris, boolean urutLambat) {
         Map<String, long[]>   cacah = new LinkedHashMap<>();
         Map<String, double[]> nilai = new LinkedHashMap<>();
 
         for (Baris b : sumber) {
-            if (!f.cocok(b) || b.struk() == 0) continue;
-            long[] c = cacah.computeIfAbsent(b.kunci(), x -> new long[2]);
+            if (!f.cocok(b) || b.strukSemua() == 0) continue;
+            String k = kunci.apply(b);
+            long[] c = cacah.computeIfAbsent(k, x -> new long[2]);
             c[0] += b.struk();
-            c[1] += b.pencilan();
-            double[] v = nilai.computeIfAbsent(b.kunci(), x -> new double[2]);
+            c[1] += b.strukSemua();
+            double[] v = nilai.computeIfAbsent(k, x -> new double[] { 0, 0, 0, Double.MAX_VALUE });
             v[0] += b.total();
-            v[1]  = Math.max(v[1], b.maks());
+            v[1] += b.totalSemua();
+            v[2]  = Math.max(v[2], b.maks());
+            v[3]  = Math.min(v[3], b.mins());
         }
 
         List<Map<String, Object>> hasil = new ArrayList<>();
         for (var e : cacah.entrySet()) {
-            long n = e.getValue()[0];
-            if (n < minStruk) continue;
+            long n = e.getValue()[0], semua = e.getValue()[1];
+            if (semua < minStruk) continue;
             double[] v = nilai.get(e.getKey());
-            hasil.add(sel(e.getKey(), n, v[0] / n, v[1], e.getValue()[1]));
+            hasil.add(sel(e.getKey(), n, semua,
+                    n == 0 ? 0d : v[0] / n, v[1] / semua,
+                    v[2], v[3] == Double.MAX_VALUE ? 0d : v[3]));
         }
-        hasil.sort(Comparator.comparingDouble(x -> -((Number) x.get("nilai")).doubleValue()));
+        if (urutLambat) {
+            hasil.sort(Comparator.comparingDouble(x -> -((Number) x.get("nilai")).doubleValue()));
+        }
         return hasil.size() > batasBaris ? new ArrayList<>(hasil.subList(0, batasBaris)) : hasil;
     }
 
-    private static Map<String, Object> sel(String label, long struk, double rata,
-                                           double terlama, long pencilan) {
+    private static Map<String, Object> sel(String label, long struk, long strukSemua,
+                                           double rata, double rataSemua,
+                                           double terlama, double tercepat) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("label",    label);
-        m.put("struk",    struk);
-        m.put("nilai",    rata);
-        m.put("terlama",  terlama);
-        m.put("pencilan", pencilan);
+        m.put("label",       label);
+        m.put("struk",       struk);
+        m.put("struk_semua", strukSemua);
+        m.put("nilai",       rata);
+        m.put("rata_semua",  rataSemua);
+        m.put("terlama",     terlama);
+        m.put("tercepat",    tercepat);
+        m.put("pencilan",    strukSemua - struk);
         return m;
     }
 

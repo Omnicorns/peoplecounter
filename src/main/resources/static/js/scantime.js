@@ -35,15 +35,36 @@
 
     /* ---------------- tampilan durasi ---------------- */
 
-    /* Satuan kolom sumbernya ditentukan server lewat meta.satuan. Kalau detik,
-       angka besar dibaca lebih enak sebagai menit dan detik. */
+    /* Satuan kolom sumbernya ditentukan server lewat meta.satuan -- menit untuk
+       scan_time_min_timee_order. Dua angka di belakang koma, bukan satu: angka
+       pembanding dari finance pun dua desimal (2,25 menit), dan dengan satu
+       desimal selisih yang nyata jadi tidak kelihatan. */
     function durasi(v) {
         if (v === null || v === undefined || isNaN(v)) return '-';
-        var satuan = (data && data.meta && data.meta.satuan) || 'detik';
-        if (satuan !== 'detik') return G.desimal(v, 1) + ' ' + satuan;
-        if (v < 60) return G.desimal(v, 1) + ' dtk';
-        var m = Math.floor(v / 60), d = Math.round(v % 60);
-        return m + ' mnt ' + (d < 10 ? '0' : '') + d + ' dtk';
+        var satuan = (data && data.meta && data.meta.satuan) || 'menit';
+        if (satuan === 'detik') {
+            if (v < 60) return G.desimal(v, 1) + ' dtk';
+            var m = Math.floor(v / 60), d = Math.round(v % 60);
+            return m + ' mnt ' + (d < 10 ? '0' : '') + d + ' dtk';
+        }
+        if (v <= 0) return '-';
+        if (v < 1)    return Math.round(v * 60) + ' dtk';
+        /* Di atas dua jam, menit sudah tidak terbaca sebagai lama pelayanan.
+           Ditampilkan sebagai jam supaya ketara itu struk yang ditinggalkan. */
+        if (v >= 120) return tetap(v / 60, 1) + ' jam';
+        return tetap(v, 2) + ' mnt';
+    }
+
+    /* Desimalnya dipaksa tetap, tidak seperti G.desimal yang membuang nol di
+       belakang: di tabel pembanding, 2,30 dan 2,3 harus sejajar di kolomnya. */
+    function tetap(v, n) {
+        return v.toLocaleString('id-ID',
+                { minimumFractionDigits: n, maximumFractionDigits: n });
+    }
+
+    function persen(v) {
+        if (v === null || v === undefined || isNaN(v)) return '-';
+        return G.desimal(v, 1) + '%';
     }
 
     /* ---------------- pengambilan ---------------- */
@@ -118,6 +139,9 @@
 
         var waktu = document.getElementById('scanWaktu');
         if (waktu) waktu.textContent = m.waktuAmbil;
+
+        var batas = document.getElementById('scanBatas');
+        if (batas) batas.textContent = G.desimal(m.batas, 0);
     }
 
     /* ---------------- gambar ---------------- */
@@ -128,7 +152,9 @@
         if (elKpi) {
             elKpi.innerHTML = '';
             data.kpi.forEach(function (k, i) {
-                var nilai = k.format === 'durasi' ? durasi(k.nilai) : G.angka(k.nilai);
+                var nilai = k.format === 'durasi' ? durasi(k.nilai)
+                          : k.format === 'persen' ? persen(k.nilai)
+                          : G.angka(k.nilai);
                 elKpi.insertAdjacentHTML('beforeend',
                     '<div class="kpi' + (k.utama ? ' kpi-utama' : '') + ' masuk" style="--tunda:'
                   + (i * 45) + 'ms">'
@@ -152,7 +178,13 @@
         }
 
         var wTren = document.getElementById('chart-scan-tren');
-        if (wTren) G.kolomTren(wTren, data.tren || { label: [], total: [], seri: [] });
+        if (wTren) {
+            G.kolomTren(wTren, data.tren || { label: [], total: [], seri: [] }, {
+                format: durasi,
+                sumbu:  function (x) { return G.desimal(x, 1); },
+                judul:  'Apa adanya'
+            });
+        }
 
         var wHari = document.getElementById('chart-scan-hari');
         if (wHari) {
@@ -180,6 +212,20 @@
             });
         }
 
+        var wLantai = document.getElementById('chart-scan-lantai');
+        if (wLantai) {
+            G.batang(wLantai, data.lantai || [], {
+                warna: '#2A8FBD',
+                format:     function (x) { return durasi(x.nilai); },
+                keterangan: function (x) { return G.angka(x.struk_semua) + ' struk'; },
+                tip: function (x) {
+                    return '<b>' + x.label + '</b><br>tanpa pencilan ' + durasi(x.nilai)
+                         + '<br>apa adanya ' + durasi(x.rata_semua)
+                         + '<br>' + G.angka(x.struk_semua) + ' struk';
+                }
+            });
+        }
+
         var wTerm = document.getElementById('chart-scan-terminal');
         if (wTerm) {
             G.batang(wTerm, data.terminal || [], {
@@ -197,20 +243,38 @@
         tabel();
     }
 
-    function tabel() {
-        var t = document.getElementById('tabelScanLokasi');
-        if (!t) return;
-        var h = '<thead><tr><th>Lokasi</th><th class="ka">Struk</th>'
-              + '<th class="ka">Rata-rata</th><th class="ka">Terlama</th>'
+    /* Dua kolom rata-rata sengaja berdampingan: yang kanan angka apa adanya,
+       yang harus sama dengan tarikan Odoo milik finance, dan yang kiri angka
+       setelah pencilan dibuang. Kalau keduanya jauh, selisihnya ada di kolom
+       pencilan dan terlama di sebelahnya. */
+    var KOLOM = '<thead><tr><th>%s</th><th class="ka">Struk</th>'
+              + '<th class="ka">Tanpa pencilan</th><th class="ka">Apa adanya</th>'
+              + '<th class="ka">Tercepat</th><th class="ka">Terlama</th>'
               + '<th class="ka">Pencilan</th></tr></thead><tbody>';
-        (data.lokasi || []).forEach(function (x) {
+
+    function isiTabel(id, judul, baris) {
+        var t = document.getElementById(id);
+        if (!t) return;
+        if (!baris || !baris.length) {
+            t.innerHTML = '<tbody><tr><td class="kosong">Tidak ada data</td></tr></tbody>';
+            return;
+        }
+        var h = KOLOM.replace('%s', judul);
+        baris.forEach(function (x) {
             h += '<tr><td>' + x.label + '</td>'
-               + '<td class="ka num">' + G.angka(x.struk) + '</td>'
+               + '<td class="ka num">' + G.angka(x.struk_semua) + '</td>'
                + '<td class="ka num">' + durasi(x.nilai) + '</td>'
+               + '<td class="ka num">' + durasi(x.rata_semua) + '</td>'
+               + '<td class="ka num">' + durasi(x.tercepat) + '</td>'
                + '<td class="ka num">' + durasi(x.terlama) + '</td>'
                + '<td class="ka num">' + G.angka(x.pencilan) + '</td></tr>';
         });
         t.innerHTML = h + '</tbody>';
+    }
+
+    function tabel() {
+        isiTabel('tabelScanLantai', 'Lantai', data.lantai);
+        isiTabel('tabelScanLokasi', 'Lokasi', data.lokasi);
     }
 
     /* ---------------- bagian milik POS ---------------- */
