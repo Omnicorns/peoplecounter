@@ -142,6 +142,8 @@
 
         var w = document.getElementById('scanWaktu');
         if (w) w.textContent = m.waktuAmbil;
+        var akhir = document.getElementById('scanTerakhir');
+        if (akhir) akhir.textContent = m.terakhir || '-';
         var b = document.getElementById('scanBatas');
         if (b) b.textContent = G.desimal(m.batas, 0);
     }

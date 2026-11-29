@@ -2,7 +2,6 @@ package com.sarinah.peoplecounter.service;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -33,50 +32,61 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
 /**
- * Lama pelayanan kasir, dibaca LANGSUNG dari Postgres Odoo.
+ * Lama pelayanan kasir, dari SARINAH_ODOO.dbo.pos_order di SQL Server.
  *
- * SUMBERNYA view vw_POS_Order di database Odoo -- view yang sama yang selama
- * ini disalin sp_SyncOdoo ke SARINAH_ODOO.dbo.pos_order (baris 37 prosedur
- * itu: "select * into vw_POS_Order from [ODOO]...[vw_POS_Order]"). Jadi
- * kolom-kolomnya sama persis dengan yang sudah terbukti jalan di SQL Server;
- * yang berubah hanya dialeknya, dan datanya tidak lagi menunggu jadwal sync.
+ * Tabel itu salinan view vw_POS_Order milik Odoo, diisi sp_SyncOdoo. Jadi
+ * data di sini SEBARU SINKRONISASI TERAKHIR prosedur itu -- tidak lebih baru.
+ * Supaya keterlambatan sync kelihatan, setiap pemuatan juga mencatat jam
+ * transaksi paling akhir yang ada, dan itu ditampilkan di layar.
  *
  * Kolom scan_time_min_timee_order berisi MENIT, dari scan barang pertama
  * sampai transaksi dibayar. Struk yang melewati batas (bawaannya 30 menit)
  * adalah struk yang dibuka lalu ditinggalkan; tidak dihitung dalam rata-rata,
  * tapi jumlahnya tetap dicatat.
  *
- * SATU QUERY, SATU KALI PER TAHUN
- * Diambil pada grain bulan x POS x kasir x hari x jam, dan semua panel serta
- * semua kombinasi filter dihitung di memori dari situ. Karena ini database
- * produksi Odoo, hasilnya disimpan tiga jam; permintaan dari browser tidak
- * pernah menyentuh Odoo kecuali memori masih kosong.
+ * SATU QUERY PER TAHUN, DISEGARKAN TIAP 15 MENIT
+ * Diambil pada grain bulan x lokasi x POS x kasir x hari x jam, dan semua
+ * panel serta semua kombinasi filter dihitung di memori dari situ. Tahun
+ * berjalan disegarkan di latar belakang setiap 15 menit (scantime.segar-menit)
+ * selama tab ini pernah dibuka sejak aplikasi start; tahun yang sudah lewat
+ * cukup enam jam sekali karena datanya tidak berubah lagi. Selama penyegaran
+ * berjalan, pengguna tetap mendapat data sebelumnya -- tidak ada yang menunggu.
  *
- * Export Excel adalah satu-satunya jalur yang membaca Odoo per permintaan,
- * karena isinya per struk. Hanya satu export yang boleh jalan sekaligus.
+ * Export Excel membaca per struk langsung dari tabel, jadi selalu ikut sync
+ * terakhir. Hanya satu export yang boleh jalan sekaligus.
  */
 @Service
 public class ScanTimeService {
 
     private static final Logger log = LoggerFactory.getLogger(ScanTimeService.class);
 
-    private static final Duration UMUR = Duration.ofHours(3);
+    private static final Duration UMUR_TAHUN_LALU = Duration.ofHours(6);
     private static final String KOSONG = "-";
 
     /* ==========================================================
-       SQL -- dialek PostgreSQL
+       SQL -- dialek T-SQL (SQL Server)
        ==========================================================
-       date_order disimpan Odoo dalam UTC, jadi digeser +7 jam untuk WIB, dan
-       batas tanggal di WHERE digeser -7 jam supaya indeks date_order tetap
-       terpakai. ISODOW: 1 = Senin .. 7 = Minggu, dikurangi satu supaya cocok
-       dengan urutan NAMA_HARI. */
+       date_order di SARINAH_ODOO tersimpan dalam UTC -- sp_SyncOdoo sendiri
+       menulis dateadd(HH,7,date_order) saat mencatat jam sync. Jadi digeser
+       +7 jam untuk WIB, dan batas tanggal di WHERE digeser -7 jam supaya
+       indeks date_order (kalau ada) tetap terpakai.
+
+       Hari: 1 Januari 1900 jatuh pada Senin, jadi sisa bagi tujuh memberi
+       0 = Senin .. 6 = Minggu. Sengaja tidak memakai DATEPART(WEEKDAY), yang
+       hasilnya ikut setelan DATEFIRST tiap koneksi.
+
+       Semua kolom turunan dihitung di subquery, dan GROUP BY di luar hanya
+       menyebut nama kolomnya. Jangan pernah menaruh parameter (:e1 dan
+       kawan-kawan) di dalam GROUP BY: NamedParameterJdbcTemplate memberi tiap
+       kemunculan tanda tanya sendiri, dan SQL Server lalu menganggap ekspresi
+       di SELECT dan di GROUP BY berbeda -- galat 8120. */
 
     private static final String KOLOM_DASAR = """
-            (o.date_order + INTERVAL '7 hour')                       AS waktu,
-            COALESCE(NULLIF(TRIM(o.loc_name), ''), '-')              AS lokasi,
-            COALESCE(NULLIF(TRIM(c.name), ''), '-')                  AS pos,
-            COALESCE(NULLIF(TRIM(o.cashier), ''), '-')               AS kasir,
-            CAST(o.scan_time_min_timee_order AS double precision)    AS v""";
+            DATEADD(HOUR, 7, o.date_order)                                AS waktu,
+            ISNULL(NULLIF(LTRIM(RTRIM(o.loc_name)), ''), '-')            AS lokasi,
+            ISNULL(NULLIF(LTRIM(RTRIM(c.name)), ''), '-')                AS pos,
+            ISNULL(NULLIF(LTRIM(RTRIM(o.cashier)), ''), '-')             AS kasir,
+            CAST(o.scan_time_min_timee_order AS float)                   AS v""";
 
     private static final String SARING = """
             WHERE o.state IN ('done', 'paid', 'invoiced')
@@ -87,26 +97,29 @@ public class ScanTimeService {
     /** Grain untuk dashboard. Ember sebaran ikut dihitung di sini sebagai agregat.
         Lokasi tidak melipatgandakan baris: satu POS hanya ada di satu lokasi. */
     private static final String Q_GRAIN = """
-            SELECT CAST(EXTRACT(MONTH  FROM waktu) AS int)     AS bulan,
-                   lokasi, pos, kasir,
-                   CAST(EXTRACT(ISODOW FROM waktu) AS int) - 1 AS hari,
-                   CAST(EXTRACT(HOUR   FROM waktu) AS int)     AS jam,
-                   COUNT(*)                                         AS n_semua,
-                   COUNT(*) FILTER (WHERE v <= :batas)              AS n,
-                   COALESCE(SUM(v) FILTER (WHERE v <= :batas), 0)   AS total,
-                   MAX(v)                                           AS maks,
-                   MIN(v)                                           AS mins,
-                   COUNT(*) FILTER (WHERE v <= :e1)                 AS b1,
-                   COUNT(*) FILTER (WHERE v >  :e1 AND v <= :e2)    AS b2,
-                   COUNT(*) FILTER (WHERE v >  :e2 AND v <= :e3)    AS b3,
-                   COUNT(*) FILTER (WHERE v >  :e3 AND v <= :batas) AS b4
-            FROM (SELECT #KOLOM#
-                  FROM #SUMBER# o
-                  LEFT JOIN #POS# c ON c.id = o.config_id
-                  #SARING#) t
-            GROUP BY 1, 2, 3, 4, 5, 6""";
+            SELECT bulan, lokasi, pos, kasir, hari, jam,
+                   COUNT(*)                                                   AS n_semua,
+                   SUM(CASE WHEN v <= :batas THEN 1 ELSE 0 END)               AS n,
+                   SUM(CASE WHEN v <= :batas THEN v ELSE 0 END)               AS total,
+                   MAX(v)                                                     AS maks,
+                   MIN(v)                                                     AS mins,
+                   SUM(CASE WHEN v <= :e1 THEN 1 ELSE 0 END)                  AS b1,
+                   SUM(CASE WHEN v >  :e1 AND v <= :e2 THEN 1 ELSE 0 END)     AS b2,
+                   SUM(CASE WHEN v >  :e2 AND v <= :e3 THEN 1 ELSE 0 END)     AS b3,
+                   SUM(CASE WHEN v >  :e3 AND v <= :batas THEN 1 ELSE 0 END)  AS b4,
+                   MAX(waktu)                                                 AS terakhir
+            FROM (SELECT DATEPART(MONTH, waktu)                   AS bulan,
+                         lokasi, pos, kasir,
+                         DATEDIFF(DAY, '19000101', waktu) % 7      AS hari,
+                         DATEPART(HOUR, waktu)                    AS jam,
+                         v, waktu
+                  FROM (SELECT #KOLOM#
+                        FROM #SUMBER# o
+                        LEFT JOIN #POS# c ON c.id = o.config_id
+                        #SARING#) a) t
+            GROUP BY bulan, lokasi, pos, kasir, hari, jam""";
 
-    /** Per struk, untuk export. Filter POS dan kasir disisipkan bila dipilih. */
+    /** Per struk, untuk export. Filter lokasi, POS, dan kasir disisipkan bila dipilih. */
     private static final String Q_DETAIL = """
             SELECT waktu, lokasi, pos, kasir, struk, v
             FROM (SELECT #KOLOM#,
@@ -156,35 +169,37 @@ public class ScanTimeService {
        bean
        ========================================================== */
 
-    private final ObjectProvider<NamedParameterJdbcTemplate> odoo;
+    private final NamedParameterJdbcTemplate jdbc;
     private final String sumber;
     private final String tabelPos;
     private final double batas;
     private final double e1, e2, e3;
+    private final Duration umurTahunIni;
 
     private final Map<Integer, Snapshot>      isi    = new ConcurrentHashMap<>();
     private final Map<Integer, AtomicBoolean> sedang = new ConcurrentHashMap<>();
     private final Semaphore jalurExport = new Semaphore(1);
 
     /**
-     * @param sumber   view pesanan POS di Odoo. Tanpa tanda kutip, Postgres
-     *                 membacanya huruf kecil -- vw_pos_order. Kalau view-nya
-     *                 dibuat dengan nama berkutip, isi dengan kutipnya:
-     *                 public."vw_POS_Order".
-     * @param tabelPos tabel pos_config, untuk nama POS.
-     * @param batas    menit; di atasnya struk dianggap ditinggalkan.
-     * @param ember    tiga ambang sebaran dalam menit, dipisah koma.
+     * @param sumber      salinan pos_order di SQL Server. Nama tiga bagian karena
+     *                    koneksi jdbcSqlServer tersambung ke SARINAHDB.
+     * @param tabelPos    POS_Config, untuk nama POS.
+     * @param batas       menit; di atasnya struk dianggap ditinggalkan.
+     * @param ember       tiga ambang sebaran dalam menit, dipisah koma.
+     * @param segarMenit  umur data tahun berjalan sebelum diambil ulang.
      */
     public ScanTimeService(
-            @Qualifier("jdbcOdoo") ObjectProvider<NamedParameterJdbcTemplate> odoo,
-            @Value("${scantime.sumber:public.vw_POS_Order}") String sumber,
-            @Value("${scantime.tabel-pos:public.pos_config}") String tabelPos,
-            @Value("${scantime.batas:30}")    double batas,
-            @Value("${scantime.ember:1,3,5}") String ember) {
-        this.odoo     = odoo;
-        this.sumber   = sumber;
-        this.tabelPos = tabelPos;
-        this.batas    = batas;
+            @Qualifier("jdbcSqlServer") NamedParameterJdbcTemplate jdbc,
+            @Value("${scantime.sumber:SARINAH_ODOO.dbo.pos_order}")    String sumber,
+            @Value("${scantime.tabel-pos:SARINAH_ODOO.dbo.POS_Config}") String tabelPos,
+            @Value("${scantime.batas:30}")        double batas,
+            @Value("${scantime.ember:1,3,5}")     String ember,
+            @Value("${scantime.segar-menit:15}")  long segarMenit) {
+        this.jdbc         = jdbc;
+        this.sumber       = sumber;
+        this.tabelPos     = tabelPos;
+        this.batas        = batas;
+        this.umurTahunIni = Duration.ofMinutes(Math.max(1, segarMenit));
 
         double[] a = urai(ember, batas);
         this.e1 = a[0];
@@ -211,19 +226,6 @@ public class ScanTimeService {
     public double cepat()   { return e2; }
     public double[] ember() { return new double[] { e1, e2, e3 }; }
 
-    /** Dilempar kalau odoo.datasource.enabled belum dinyalakan. */
-    public static class BelumDiatur extends RuntimeException {
-        BelumDiatur() {
-            super("Koneksi ke database Odoo belum diatur (odoo.datasource.enabled=false).");
-        }
-    }
-
-    private NamedParameterJdbcTemplate jdbc() {
-        NamedParameterJdbcTemplate j = odoo.getIfAvailable();
-        if (j == null) throw new BelumDiatur();
-        return j;
-    }
-
     /* ==========================================================
        data
        ========================================================== */
@@ -235,36 +237,67 @@ public class ScanTimeService {
         long janggal() { return nSemua - n; }
     }
 
-    public record Snapshot(int tahun, List<Baris> baris, LocalDateTime diambil, long detik) {
+    /**
+     * @param terakhir jam (WIB) transaksi paling akhir di salinan -- seberapa
+     *                 baru sync sp_SyncOdoo. null kalau tahun itu kosong.
+     */
+    public record Snapshot(int tahun, List<Baris> baris, LocalDateTime terakhir,
+                           LocalDateTime diambil, long detik, Duration umur) {
         boolean basi() {
-            return Duration.between(diambil, LocalDateTime.now()).compareTo(UMUR) > 0;
+            return Duration.between(diambil, LocalDateTime.now()).compareTo(umur) > 0;
         }
+    }
+
+    private Duration umur(int tahun) {
+        return tahun >= LocalDateTime.now().getYear() ? umurTahunIni : UMUR_TAHUN_LALU;
     }
 
     public Snapshot snapshot(int tahun, boolean paksa) {
         Snapshot ada = isi.get(tahun);
-        if (ada == null) return muat(tahun);
+        if (ada == null) return muat(tahun, false);    // memori kosong -- terpaksa menunggu
         if (paksa || ada.basi()) segarkanDiLatar(tahun);
-        return ada;
+        return ada;                                     // selama disegarkan, data lama tetap dipakai
     }
 
-    private synchronized Snapshot muat(int tahun) {
+    /**
+     * Tahun berjalan disegarkan sendiri, tanpa menunggu ada yang membuka tab.
+     * Hanya kalau tahun itu sudah pernah dimuat sejak aplikasi start -- kalau
+     * tab ini tidak pernah dibuka, SQL Server tidak perlu ditanya apa-apa.
+     */
+    @org.springframework.scheduling.annotation.Scheduled(
+            initialDelayString = "${scantime.jeda-awal-ms:120000}",
+            fixedDelayString   = "${scantime.segar-ms:900000}")
+    public void segarkanTahunIni() {
+        int tahun = LocalDateTime.now().getYear();
+        if (isi.containsKey(tahun)) segarkanDiLatar(tahun);
+    }
+
+    private synchronized Snapshot muat(int tahun, boolean paksa) {
         Snapshot lagi = isi.get(tahun);
-        if (lagi != null && !lagi.basi()) return lagi;
+        if (!paksa && lagi != null && !lagi.basi()) return lagi;
 
         long t0 = System.currentTimeMillis();
-        List<Baris> baris = jdbc().query(rakit(Q_GRAIN), param(tahun, null), (rs, i) -> new Baris(
+        LocalDateTime[] akhir = { null };
+        List<Baris> baris = jdbc.query(rakit(Q_GRAIN), param(tahun, null), (rs, i) -> {
+            Timestamp t = rs.getTimestamp("terakhir");
+            if (t != null) {
+                LocalDateTime w = t.toLocalDateTime();
+                if (akhir[0] == null || w.isAfter(akhir[0])) akhir[0] = w;
+            }
+            return new Baris(
                 rs.getInt("bulan"), rs.getString("lokasi"), lantai(rs.getString("pos")),
                 rs.getString("pos"), rs.getString("kasir"),
                 rs.getInt("hari"), rs.getInt("jam"),
                 rs.getLong("n_semua"), rs.getLong("n"), rs.getDouble("total"),
                 rs.getDouble("maks"), rs.getDouble("mins"),
-                rs.getLong("b1"), rs.getLong("b2"), rs.getLong("b3"), rs.getLong("b4")));
+                rs.getLong("b1"), rs.getLong("b2"), rs.getLong("b3"), rs.getLong("b4"));
+        });
 
         long detik = (System.currentTimeMillis() - t0) / 1000;
-        Snapshot baru = new Snapshot(tahun, baris, LocalDateTime.now(), detik);
+        Snapshot baru = new Snapshot(tahun, baris, akhir[0], LocalDateTime.now(), detik, umur(tahun));
         isi.put(tahun, baru);
-        log.info("Lama pelayanan {} dari Odoo: {} baris grain dalam {} detik", tahun, baris.size(), detik);
+        log.info("Lama pelayanan {}: {} baris grain dalam {} detik, transaksi terakhir {}",
+                tahun, baris.size(), detik, akhir[0]);
         return baru;
     }
 
@@ -273,10 +306,9 @@ public class ScanTimeService {
         if (!kunci.compareAndSet(false, true)) return;
         CompletableFuture.runAsync(() -> {
             try {
-                isi.remove(tahun);
-                muat(tahun);
+                muat(tahun, true);      // data lama baru diganti setelah yang baru siap
             } catch (Exception e) {
-                log.warn("Penyegaran lama pelayanan {} gagal: {}", tahun, e.getMessage());
+                log.warn("Penyegaran lama pelayanan {} gagal: {}", tahun, akar(e));
             } finally {
                 kunci.set(false);
             }
@@ -521,22 +553,22 @@ public class ScanTimeService {
     }
 
     /**
-     * Menulis daftar struk ke Excel, langsung dari Odoo.
+     * Menulis daftar struk ke Excel, langsung dari tabel salinan.
      *
      * Urutannya disengaja: query dijalankan DULU, baru keluaran dibuka. Kalau
-     * Odoo menolak query-nya, belum ada satu bita pun yang terkirim, jadi yang
+     * database menolak query-nya, belum ada satu bita pun yang terkirim, jadi yang
      * diterima pengguna pesan galat yang jelas -- bukan berkas Excel rusak
      * setengah jadi.
      *
-     * Dibaca dengan kursor (autocommit mati, fetch size 5.000), bukan
-     * jdbc.query biasa: driver Postgres tanpa kursor menarik seluruh hasil ke
-     * memori dulu, dan setahun transaksi semua toko bisa ratusan ribu baris.
+     * Dibaca baris demi baris dengan fetch size 5.000, bukan jdbc.query biasa
+     * yang menampung semuanya di daftar: setahun transaksi semua toko bisa
+     * ratusan ribu baris.
      */
     public void export(int tahun, Filter f, Keluaran keluaran) throws IOException {
         if (!jalurExport.tryAcquire()) throw new SedangSibuk();
         try {
-            DataSource ds = jdbc().getJdbcTemplate().getDataSource();
-            if (ds == null) throw new BelumDiatur();
+            DataSource ds = jdbc.getJdbcTemplate().getDataSource();
+            if (ds == null) throw new GagalBaca(new IllegalStateException("Koneksi SQL Server tidak tersedia."));
 
             List<Object> nilai = new ArrayList<>();
             String sql = sqlDetail(tahun, f, nilai);
@@ -621,9 +653,9 @@ public class ScanTimeService {
                 .replace("#TAMBAHAN#", tambahan.toString());
     }
 
-    /** Query Odoo ditolak -- sebelum apa pun sempat dikirim ke pengguna. */
+    /** Query ditolak database -- sebelum apa pun sempat dikirim ke pengguna. */
     public static class GagalBaca extends RuntimeException {
-        GagalBaca(Throwable sebab) { super("Gagal membaca Odoo: " + akar(sebab), sebab); }
+        GagalBaca(Throwable sebab) { super("Gagal membaca data: " + akar(sebab), sebab); }
     }
 
     /**

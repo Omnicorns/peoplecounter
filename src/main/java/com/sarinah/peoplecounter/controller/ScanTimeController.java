@@ -22,7 +22,7 @@ import java.util.Map;
  * Tab Lama Pelayanan.
  *
  *   GET /api/scantime         angka untuk dashboard, dari memori
- *   GET /api/scantime/export  daftar struk dalam Excel, langsung dari Odoo
+ *   GET /api/scantime/export  daftar struk dalam Excel, langsung dari tabel
  *
  * Filter keduanya sama: tahun, bulan, lokasi, lantai, pos, kasir.
  */
@@ -30,7 +30,8 @@ import java.util.Map;
 public class ScanTimeController {
 
     private static final Logger log = LoggerFactory.getLogger(ScanTimeController.class);
-    private static final DateTimeFormatter JAM = DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm");
+    private static final DateTimeFormatter JAM =
+            DateTimeFormatter.ofPattern("d MMM yyyy HH:mm", java.util.Locale.forLanguageTag("id-ID"));
 
     private final ScanTimeService scan;
 
@@ -53,11 +54,9 @@ public class ScanTimeController {
         ScanTimeService.Snapshot s;
         try {
             s = scan.snapshot(th, muatUlang);
-        } catch (ScanTimeService.BelumDiatur e) {
-            return ResponseEntity.ok(Map.of("error", e.getMessage()));
         } catch (Exception e) {
-            log.error("Gagal mengambil lama pelayanan dari Odoo", e);
-            return ResponseEntity.ok(Map.of("error", "Gagal membaca Odoo.",
+            log.error("Gagal mengambil lama pelayanan", e);
+            return ResponseEntity.ok(Map.of("error", "Gagal membaca data.",
                                             "rinci", ScanTimeService.akar(e)));
         }
 
@@ -70,6 +69,7 @@ public class ScanTimeController {
         meta.put("tahun",      th);
         meta.put("batas",      scan.batas());
         meta.put("waktuAmbil", s.diambil().format(JAM));
+        meta.put("terakhir",   s.terakhir() == null ? null : s.terakhir().format(JAM));
         hasil.put("meta", meta);
 
         Map<String, Object> pilihan = new LinkedHashMap<>();
@@ -112,7 +112,7 @@ public class ScanTimeController {
 
         try {
             /* Header baru dipasang di dalam buka(), yang dipanggil servis
-               setelah query Odoo berhasil. Kalau gagal sebelum itu, respons
+               setelah query berhasil. Kalau gagal sebelum itu, respons
                masih kosong dan bisa diisi pesan galat biasa. */
             scan.export(th, new ScanTimeService.Filter(bulan, lokasi, lantai, pos, kasir), () -> {
                 resp.setContentType(
@@ -123,8 +123,6 @@ public class ScanTimeController {
             });
         } catch (ScanTimeService.SedangSibuk e) {
             teks(resp, 429, e.getMessage());
-        } catch (ScanTimeService.BelumDiatur e) {
-            teks(resp, 503, e.getMessage());
         } catch (ScanTimeService.GagalBaca e) {
             log.error("Export lama pelayanan gagal", e);
             teks(resp, 502, e.getMessage());
