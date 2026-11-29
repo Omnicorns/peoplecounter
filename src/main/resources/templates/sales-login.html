@@ -44,7 +44,7 @@
     <form method="post" th:action="@{/sales/login}" autocomplete="on">
         <input type="hidden" name="next" th:value="${next}">
 
-        <label for="usernameOrEmail">Username atau email</label>
+        <label for="usernameOrEmail">Username</label>
         <input id="usernameOrEmail" name="usernameOrEmail" type="text" required
                autocomplete="username" autofocus th:value="${isian}">
 
@@ -54,7 +54,7 @@
         <button class="btn" type="submit">Masuk</button>
     </form>
 
-    <p class="masuk-kaki">Memakai akun yang sama dengan login web Sarinah.</p>
+    <p class="masuk-kaki">Keluar otomatis setelah tidak ada aktivitas.</p>
 </main>
 </body>
 </html>

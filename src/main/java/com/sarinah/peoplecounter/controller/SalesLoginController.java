@@ -1,51 +1,50 @@
 package com.sarinah.peoplecounter.controller;
 
-import com.sarinah.peoplecounter.entity.User;
-import com.sarinah.peoplecounter.entity.UserStatus;
-import com.sarinah.peoplecounter.repository.UserRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.security.crypto.bcrypt.BCrypt;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.ResponseBody;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Arrays;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.stream.Collectors;
 
 /**
  * Login dashboard sales (/sales).
  *
- * USER-NYA USER /web, BUKAN /middleware. Tabel user /web menyimpan password
- * sebagai hash BCrypt dan punya status ACTIVE/INACTIVE. Login /middleware
- * membandingkan password apa adanya (teks polos) dan membuat admin bawaan
- * dengan password tertulis di kode -- tidak layak untuk halaman yang memuat
- * data penjualan dan nama kasir.
+ * AKUNNYA DITENTUKAN DI KONFIGURASI, tidak dibaca dari tabel user mana pun:
  *
- * PENANDA SESSION SENDIRI (SALES_USER). /web dan /middleware sama-sama
- * memakai AUTH_USER_ID; kalau penjaga dashboard ikut membaca itu, login di
- * /middleware -- dengan password teks polosnya -- otomatis membuka dashboard.
+ *   sales.akun.username=direksi.user
+ *   sales.akun.nama=Direksi
+ *   sales.akun.password=${SALES_PASSWORD:}
  *
- * Yang boleh masuk: semua user /web yang ACTIVE, atau hanya yang tercantum di
- * sales.pengguna (username, dipisah koma) kalau properti itu diisi.
+ * Password-nya sengaja diambil dari variabel lingkungan SALES_PASSWORD, bukan
+ * ditulis di application.properties: repo ini bisa dibaca publik, dan
+ * password yang tertulis di sana sama saja dengan dashboard tanpa login.
+ * Selama SALES_PASSWORD kosong, tidak ada yang bisa masuk.
  *
- * Pengamanan tambahan, yang belum ada di login lain di aplikasi ini:
- *   - pesan gagal selalu sama, dan user yang tidak ada tetap melewati satu
- *     pemeriksaan BCrypt, jadi tidak bisa ditebak username mana yang ada;
- *   - lima kali gagal untuk satu username mengunci username itu 15 menit;
- *   - ID session diganti saat login berhasil (session fixation).
+ * LOGOUT OTOMATIS. Session sales berakhir sendiri setelah tidak ada aktivitas
+ * selama sales.batas-diam-menit (bawaan 30). Dijaga di dua tempat: halaman
+ * (sesi.js) kembali ke login saat waktunya habis meski tidak ada yang
+ * menyentuh apa pun, dan server (PenjagaSales) menolak permintaan dari
+ * session yang sudah diam terlalu lama.
+ *
+ * Pengamanan lain: lima kali gagal dari satu perangkat mengunci perangkat itu
+ * 15 menit, ID session diganti saat
+ * login, perbandingan password dibuat waktu-tetap, dan alamat tujuan setelah
+ * login hanya boleh halaman /sales.
  */
 @Controller
 public class SalesLoginController {
@@ -54,37 +53,50 @@ public class SalesLoginController {
 
     public static final String SESI_PENGGUNA = "SALES_USER";
     public static final String SESI_NAMA     = "SALES_NAMA";
+    public static final String SESI_TERAKHIR = "SALES_TERAKHIR";   // epoch ms aktivitas terakhir
 
     private static final String PESAN_GAGAL = "Username atau password salah.";
     private static final int      BATAS_GAGAL = 5;
     private static final Duration LAMA_KUNCI  = Duration.ofMinutes(15);
 
-    private final UserRepository users;
-    private final Set<String> diizinkan;
-
-    /** Hash tiruan: user yang tidak ada tetap "dicek", supaya lamanya sama. */
-    private final String hashTiruan = BCrypt.hashpw("tidak-dipakai", BCrypt.gensalt());
+    private final String username;
+    private final String nama;
+    private final byte[] password;
+    private final long   batasDiamMenit;
 
     private record Gagal(int kali, Instant sejak) { }
     private final Map<String, Gagal> gagal = new ConcurrentHashMap<>();
 
-    public SalesLoginController(UserRepository users,
-                                @Value("${sales.pengguna:}") String daftarPengguna) {
-        this.users = users;
-        this.diizinkan = Arrays.stream(daftarPengguna.split(","))
-                .map(s -> s.trim().toLowerCase(Locale.ROOT))
-                .filter(s -> !s.isEmpty())
-                .collect(Collectors.toUnmodifiableSet());
+    public SalesLoginController(@Value("${sales.akun.username:direksi.user}") String username,
+                                @Value("${sales.akun.nama:Direksi}") String nama,
+                                @Value("${sales.akun.password:}") String password,
+                                @Value("${sales.batas-diam-menit:30}") long batasDiamMenit) {
+        this.username = username.trim().toLowerCase(Locale.ROOT);
+        this.nama     = nama == null || nama.isBlank() ? this.username : nama.trim();
+        this.password = password == null ? new byte[0] : password.getBytes(StandardCharsets.UTF_8);
+        this.batasDiamMenit = Math.max(1, batasDiamMenit);
+        if (this.password.length == 0) {
+            log.warn("SALES_PASSWORD belum diisi: login dashboard sales ({}) tidak bisa dipakai.", this.username);
+        }
     }
 
     @GetMapping("/sales/login")
     public String halamanLogin(@RequestParam(required = false) String next,
                                @RequestParam(required = false) String keluar,
+                               @RequestParam(required = false) String habis,
                                HttpSession session, Model model) {
-        if (session.getAttribute(SESI_PENGGUNA) != null) return "redirect:" + tujuan(next);
+        if (habis != null) {
+            /* Dipanggil sesi.js saat waktu diam habis: akhiri di server juga. */
+            hapusSesi(session);
+            model.addAttribute("info", "Anda keluar otomatis karena tidak ada aktivitas selama "
+                    + batasDiamMenit + " menit.");
+        } else if (session.getAttribute(SESI_PENGGUNA) != null) {
+            return "redirect:" + tujuan(next);
+        } else {
+            model.addAttribute("info", keluar != null ? "Anda sudah keluar." : null);
+        }
         model.addAttribute("next", tujuan(next));
         model.addAttribute("error", null);
-        model.addAttribute("info", keluar != null ? "Anda sudah keluar." : null);
         return "sales-login";
     }
 
@@ -103,50 +115,39 @@ public class SalesLoginController {
             model.addAttribute("error", "Username dan password wajib diisi.");
             return "sales-login";
         }
-        if (terkunci(kunci)) {
+        if (this.password.length == 0) {
+            model.addAttribute("error", "Login dashboard belum diatur. Hubungi tim IT.");
+            return "sales-login";
+        }
+        /* Dikunci per perangkat (IP) + username, bukan per username saja:
+           akunnya cuma satu, jadi kunci per username berarti siapa pun bisa
+           sengaja salah lima kali dan mengunci Direksi keluar. */
+        String kunciGagal = request.getRemoteAddr() + "|" + kunci;
+        if (terkunci(kunciGagal)) {
             model.addAttribute("error", "Terlalu banyak percobaan gagal. Coba lagi dalam "
                     + LAMA_KUNCI.toMinutes() + " menit.");
             return "sales-login";
         }
 
-        Optional<User> u = users.findByUsername(kunci);
-        if (u.isEmpty()) u = users.findByEmail(kunci);
-
-        boolean cocok;
-        if (u.isPresent() && u.get().getPasswordHash() != null) {
-            cocok = BCrypt.checkpw(password, u.get().getPasswordHash());
-        } else {
-            BCrypt.checkpw(password, hashTiruan);    // lamanya disamakan
-            cocok = false;
-        }
-        if (!cocok) {
-            catatGagal(kunci);
+        /* Keduanya selalu dibandingkan, dan dengan waktu tetap: lama proses
+           tidak membocorkan mana yang salah. */
+        boolean userCocok = MessageDigest.isEqual(kunci.getBytes(StandardCharsets.UTF_8),
+                                                  username.getBytes(StandardCharsets.UTF_8));
+        boolean passCocok = MessageDigest.isEqual(password.getBytes(StandardCharsets.UTF_8), this.password);
+        if (!(userCocok & passCocok)) {
+            catatGagal(kunciGagal);
             log.warn("Login dashboard sales gagal untuk '{}' dari {}", kunci, request.getRemoteAddr());
             model.addAttribute("error", PESAN_GAGAL);
             return "sales-login";
         }
 
-        /* Password benar -- baru di sini boleh disebut alasan lain menolak,
-           karena orang ini sudah membuktikan dirinya pemilik akun. */
-        User user = u.get();
-        gagal.remove(kunci);
-        if (user.getStatus() != UserStatus.ACTIVE) {
-            model.addAttribute("error", "Akun ini tidak aktif.");
-            return "sales-login";
-        }
-        String username = user.getUsername().toLowerCase(Locale.ROOT);
-        if (!diizinkan.isEmpty() && !diizinkan.contains(username)) {
-            log.warn("Login dashboard sales ditolak: '{}' tidak ada di sales.pengguna", username);
-            model.addAttribute("error", "Akun ini tidak punya akses ke dashboard sales.");
-            return "sales-login";
-        }
-
+        gagal.remove(kunciGagal);
         request.getSession(true);
         request.changeSessionId();
         HttpSession session = request.getSession();
         session.setAttribute(SESI_PENGGUNA, username);
-        session.setAttribute(SESI_NAMA,
-                user.getFullName() == null || user.getFullName().isBlank() ? username : user.getFullName());
+        session.setAttribute(SESI_NAMA,     nama);
+        session.setAttribute(SESI_TERAKHIR, System.currentTimeMillis());
         log.info("Login dashboard sales: '{}' dari {}", username, request.getRemoteAddr());
         return "redirect:" + tujuan(next);
     }
@@ -154,12 +155,31 @@ public class SalesLoginController {
     /** Hanya keluar dari dashboard sales; login aplikasi lain di session yang sama tidak ikut terhapus. */
     @PostMapping("/sales/logout")
     public String logout(HttpSession session) {
-        session.removeAttribute(SESI_PENGGUNA);
-        session.removeAttribute(SESI_NAMA);
+        hapusSesi(session);
         return "redirect:/sales/login?keluar";
     }
 
+    /**
+     * Tanda masih aktif dari sesi.js -- pengguna sedang menggulir atau membaca
+     * tanpa memicu permintaan data. Waktu aktivitasnya sudah diperbarui
+     * PenjagaSales sebelum sampai di sini.
+     */
+    @PostMapping("/sales/aktif")
+    @ResponseBody
+    public ResponseEntity<Void> aktif() {
+        return ResponseEntity.noContent().build();
+    }
+
+    public long batasDiamMenit() { return batasDiamMenit; }
+
     /* ===================================================================== */
+
+    public static void hapusSesi(HttpSession session) {
+        if (session == null) return;
+        session.removeAttribute(SESI_PENGGUNA);
+        session.removeAttribute(SESI_NAMA);
+        session.removeAttribute(SESI_TERAKHIR);
+    }
 
     /** Hanya ke halaman dashboard sales sendiri -- bukan alamat apa pun yang dikirim lewat parameter. */
     static String tujuan(String next) {

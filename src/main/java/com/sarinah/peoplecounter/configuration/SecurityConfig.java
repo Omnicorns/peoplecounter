@@ -75,6 +75,7 @@ public class SecurityConfig {
             "/sales",
             "/sales/login",
             "/sales/logout",
+            "/sales/aktif",
             "/api/dashboard",
             "/api/scantime",
             "/api/scantime/export",

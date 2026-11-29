@@ -22,22 +22,31 @@ import java.util.List;
  *
  *   belum login, minta halaman  -> diarahkan ke /sales/login
  *   belum login, minta data     -> 401 (scantime.js lalu mengarahkan ke login)
+ *   diam lebih dari batas       -> dianggap belum login (logout otomatis)
  *   fiturnya dimatikan          -> 404, lihat sales.fitur-aktif
+ *
+ * Setiap permintaan yang lolos memperbarui waktu aktivitas terakhir. Saat
+ * pengguna hanya membaca atau menggulir -- tanpa memicu permintaan -- sesi.js
+ * mengirim tanda aktif ke /sales/aktif paling sering lima menit sekali.
  */
 @Component
 public class PenjagaSales implements HandlerInterceptor {
 
     /** Didaftarkan di WebConfig. Login dan logout sengaja tidak termasuk. */
     public static final List<String> JALUR = List.of(
-            "/sales",
+            "/sales", "/sales/aktif",
             "/api/dashboard",
             "/api/scantime", "/api/scantime/export",
             "/pivot.csv", "/data.csv", "/brand.csv");
 
     private final FiturSales fitur;
+    private final long batasDiamMs;
 
-    public PenjagaSales(FiturSales fitur) {
+    public PenjagaSales(FiturSales fitur,
+                        @org.springframework.beans.factory.annotation.Value("${sales.batas-diam-menit:30}")
+                        long batasDiamMenit) {
         this.fitur = fitur;
+        this.batasDiamMs = Math.max(1, batasDiamMenit) * 60_000L;
     }
 
     @Override
@@ -47,9 +56,21 @@ public class PenjagaSales implements HandlerInterceptor {
 
         HttpSession s = req.getSession(false);
         boolean masuk = s != null && s.getAttribute(SalesLoginController.SESI_PENGGUNA) != null;
+        boolean habis = false;
+        if (masuk) {
+            long kini = System.currentTimeMillis();
+            Object t = s.getAttribute(SalesLoginController.SESI_TERAKHIR);
+            if (t instanceof Long terakhir && kini - terakhir > batasDiamMs) {
+                SalesLoginController.hapusSesi(s);           // logout otomatis
+                masuk = false;
+                habis = true;
+            } else {
+                s.setAttribute(SalesLoginController.SESI_TERAKHIR, kini);
+            }
+        }
         if (!masuk) {
             if (jalur.equals("/sales")) {
-                res.sendRedirect(req.getContextPath() + "/sales/login");
+                res.sendRedirect(req.getContextPath() + (habis ? "/sales/login?habis" : "/sales/login"));
             } else {
                 kirim(res, HttpServletResponse.SC_UNAUTHORIZED,
                         "{\"error\":\"Sesi habis atau belum login.\",\"login\":\"/sales/login\"}");

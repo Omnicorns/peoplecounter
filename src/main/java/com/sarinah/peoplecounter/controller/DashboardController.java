@@ -29,10 +29,14 @@ public class DashboardController {
 
     private final DataService data;
     private final FiturSales  fitur;
+    private final long        batasDiamMenit;
 
-    public DashboardController(DataService data, FiturSales fitur) {
+    public DashboardController(DataService data, FiturSales fitur,
+                               @org.springframework.beans.factory.annotation.Value("${sales.batas-diam-menit:30}")
+                               long batasDiamMenit) {
         this.data  = data;
         this.fitur = fitur;
+        this.batasDiamMenit = Math.max(1, batasDiamMenit);
     }
 
     /** Sudah dijaga PenjagaSales: sampai di sini berarti sudah login. */
@@ -41,6 +45,7 @@ public class DashboardController {
         model.addAttribute("fiturAktif",   fitur.daftar());
         model.addAttribute("adaPos",       fitur.adaPos());
         model.addAttribute("namaPengguna", session.getAttribute(SalesLoginController.SESI_NAMA));
+        model.addAttribute("batasDiamMenit", batasDiamMenit);
         return "index";
     }
 
