@@ -491,3 +491,32 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 1
 }
 .sumber-cepat  { display: block; color: #35d07f !important; font-size: 10.5px; }
 .sumber-lambat { display: block; color: #f0a04b !important; font-size: 10.5px; }
+
+
+/* Tombol berdampingan di kepala panel. */
+.panel-head .aksi { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* Filter tab Lama Pelayanan: enam pilihan, satu baris di layar lebar. Ditaruh
+   paling bawah supaya menang atas aturan .filter di media query di atas. */
+.filter.filter-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .filter.filter-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 759px)  { .filter.filter-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Tab yang dimatikan lewat sales.fitur-aktif: terlihat, tapi jelas tidak bisa dipakai. */
+.sisi-menu a.nonaktif,
+.sisi-menu a.nonaktif:hover { opacity: .38; cursor: not-allowed; background: transparent; }
+
+/* Nama pengguna dan tombol keluar di kepala halaman. */
+.pengguna { display: flex; align-items: center; gap: 10px; }
+.pengguna form { margin: 0; }
+.pengguna-nama { font-size: 13px; color: var(--teks-2); white-space: nowrap; }
+@media (max-width: 759px) { .pengguna-nama { display: none; } }
+
+/* Pagination tabel Per POS. */
+.halaman { display: flex; align-items: center; justify-content: space-between;
+           gap: 12px; margin-top: 14px; flex-wrap: wrap; }
+.halaman-info { font-size: 12.5px; color: var(--teks-2); }
+.halaman-tombol { display: flex; align-items: center; gap: 8px; }
+.halaman-tombol .btn { min-width: 36px; padding: 6px 10px; font-size: 16px; line-height: 1; }
+.halaman-tombol .btn:disabled { opacity: .4; cursor: not-allowed; }
+.halaman-ke { font-size: 13px; color: var(--teks); min-width: 48px; text-align: center; }

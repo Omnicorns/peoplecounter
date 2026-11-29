@@ -40,10 +40,13 @@ public class Pemanas {
 
     private final DataService  data;
     private final BrandService brand;
+    private final FiturSales   fitur;
+    private boolean sudahDilaporkan = false;
 
-    public Pemanas(DataService data, BrandService brand) {
+    public Pemanas(DataService data, BrandService brand, FiturSales fitur) {
         this.data  = data;
         this.brand = brand;
+        this.fitur = fitur;
     }
 
     /**
@@ -54,6 +57,17 @@ public class Pemanas {
     @Scheduled(initialDelayString = "${dashboard.jeda-awal-ms:5000}",
             fixedDelayString   = "${dashboard.segarkan-ms:1800000}")
     public void panaskan() {
+        /* Semua tab POS dinonaktifkan (sales.fitur-aktif): tidak ada yang bisa
+           melihat hasilnya, jadi query berat ini tidak perlu dijalankan. */
+        if (!fitur.adaPos()) {
+            if (!sudahDilaporkan) {
+                log.info("Pemanasan payment dan brand dilewati: tab POS tidak aktif (sales.fitur-aktif={}).",
+                        fitur.daftar());
+                sudahDilaporkan = true;
+            }
+            return;
+        }
+
         int tahun = LocalDate.now().getYear();
         log.info("Memanaskan cache tahun {}...", tahun);
 

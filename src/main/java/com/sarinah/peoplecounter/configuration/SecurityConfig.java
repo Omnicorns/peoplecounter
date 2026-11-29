@@ -70,8 +70,18 @@ public class SecurityConfig {
             "/api/admin/users/pdf/**",
             "/api/admin/users/catalogs",
             "/api/admin/users/**",
+            // Dashboard sales: tanpa API key, tapi WAJIB LOGIN -- dijaga
+            // PenjagaSales (WebConfig), bukan di sini.
             "/sales",
+            "/sales/login",
+            "/sales/logout",
+            "/sales/aktif",
             "/api/dashboard",
+            "/api/scantime",
+            "/api/scantime/export",
+            "/pivot.csv",
+            "/data.csv",
+            "/brand.csv",
             "/css/**",
             "/js/**",
 

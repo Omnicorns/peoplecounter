@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="id" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Masuk &mdash; Sarinah Sales</title>
+    <link rel="stylesheet" th:href="@{/css/app.css}">
+    <style>
+        body { background: var(--bg); min-height: 100vh; margin: 0;
+               display: flex; align-items: center; justify-content: center; padding: 16px; }
+        .masuk-kartu { width: 100%; max-width: 380px; background: var(--panel);
+                       border: 1px solid var(--border); border-radius: 14px;
+                       padding: 30px 28px; box-shadow: 0 10px 30px rgba(16, 24, 40, .07); }
+        .masuk-merek { display: flex; align-items: center; gap: 12px; margin-bottom: 22px; }
+        .masuk-merek img { width: 40px; height: 40px; border-radius: 9px; }
+        .masuk-merek strong { display: block; font-size: 16px; color: var(--teks); }
+        .masuk-merek span { font-size: 12px; color: var(--teks-2); }
+        .masuk-kartu label { display: block; font-size: 12px; font-weight: 500;
+                             color: var(--teks-2); margin: 14px 0 6px; }
+        .masuk-kartu input { width: 100%; box-sizing: border-box; padding: 10px 12px;
+                             border: 1px solid var(--border); border-radius: 8px;
+                             font: inherit; font-size: 14px; color: var(--teks); background: #fff; }
+        .masuk-kartu input:focus { outline: 2px solid var(--biru-mu); border-color: var(--biru); }
+        .masuk-kartu .btn { width: 100%; margin-top: 22px; padding: 11px; font-size: 14px; }
+        .masuk-pesan { font-size: 13px; padding: 10px 12px; border-radius: 8px; margin-bottom: 4px; }
+        .masuk-pesan.gagal { background: #fef3f2; color: #b42318; border: 1px solid #fecdca; }
+        .masuk-pesan.info  { background: var(--biru-mu); color: var(--biru-tua); }
+        .masuk-kaki { margin-top: 18px; font-size: 12px; color: var(--teks-3); text-align: center; }
+    </style>
+</head>
+<body>
+<main class="masuk-kartu">
+    <div class="masuk-merek">
+        <img th:src="@{/logo2.png}" src="/logo2.png" alt="">
+        <div>
+            <strong>Sarinah Sales</strong>
+            <span>Masuk untuk membuka dashboard</span>
+        </div>
+    </div>
+
+    <p class="masuk-pesan gagal" th:if="${error}" th:text="${error}" role="alert">pesan</p>
+    <p class="masuk-pesan info"  th:if="${info}"  th:text="${info}">info</p>
+
+    <form method="post" th:action="@{/sales/login}" autocomplete="on">
+        <input type="hidden" name="next" th:value="${next}">
+
+        <label for="usernameOrEmail">Username</label>
+        <input id="usernameOrEmail" name="usernameOrEmail" type="text" required
+               autocomplete="username" autofocus th:value="${isian}">
+
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" required autocomplete="current-password">
+
+        <button class="btn" type="submit">Masuk</button>
+    </form>
+
+    <p class="masuk-kaki">Keluar otomatis setelah tidak ada aktivitas.</p>
+</main>
+</body>
+</html>

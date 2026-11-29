@@ -76,7 +76,15 @@
        Kolom bertumpuk + garis total
        ===================================================================== */
 
-    function kolomTren(wadah, data) {
+    /* opsi.format  -- pengubah angka jadi teks, bawaannya rupiah
+       opsi.sumbu   -- pengubah angka untuk label sumbu, bawaannya singkat
+       opsi.judul   -- label garis total, bawaannya "Total" */
+    function kolomTren(wadah, data, opsi) {
+        opsi = opsi || {};
+        var fmt   = opsi.format || rupiah;
+        var fSumb = opsi.sumbu  || singkat;
+        var judul = opsi.judul  || 'Total';
+
         wadah.innerHTML = '';
         if (!data || !data.label || !data.label.length) {
             wadah.innerHTML = '<p class="kosong">Tidak ada data</p>';
@@ -101,7 +109,7 @@
             svg.appendChild(el('line', { x1: L, y1: y, x2: L + pw, y2: y,
                                          stroke: 'var(--garis)', 'stroke-width': 1 }));
             var t = el('text', { x: L - 12, y: y + 4, 'text-anchor': 'end', class: 'sumbu' });
-            t.textContent = g === 0 ? '0' : singkat(maks * g / 4);
+            t.textContent = g === 0 ? '0' : fSumb(maks * g / 4);
             svg.appendChild(t);
         }
 
@@ -121,7 +129,7 @@
                 var r = el('rect', { x: x, y: yy, width: lebar,
                                      height: Math.max(tinggi - 2, 1),
                                      fill: sr.warna, rx: 3, opacity: 0.9 });
-                pasangTip(r, '<b>' + nama + '</b><br>' + sr.nama + '<br>' + rupiah(v));
+                pasangTip(r, '<b>' + nama + '</b><br>' + sr.nama + '<br>' + fmt(v));
                 svg.appendChild(r);
                 bawah = yy;
             });
@@ -147,7 +155,7 @@
         titik.forEach(function (p) {
             var c = el('circle', { cx: p.x, cy: p.y, r: 4, fill: '#fff',
                                    stroke: '#2563EB', 'stroke-width': 2 });
-            pasangTip(c, '<b>' + p.nama + '</b><br>Total ' + rupiah(p.nilai));
+            pasangTip(c, '<b>' + p.nama + '</b><br>' + judul + ' ' + fmt(p.nilai));
             svg.appendChild(c);
         });
 
