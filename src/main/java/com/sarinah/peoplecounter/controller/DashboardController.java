@@ -3,8 +3,11 @@ package com.sarinah.peoplecounter.controller;
 
 import com.sarinah.peoplecounter.model.Matriks;
 import com.sarinah.peoplecounter.service.DataService;
+import com.sarinah.peoplecounter.service.FiturSales;
 
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
+import org.springframework.ui.Model;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -25,13 +28,19 @@ import java.math.RoundingMode;
 public class DashboardController {
 
     private final DataService data;
+    private final FiturSales  fitur;
 
-    public DashboardController(DataService data) {
-        this.data = data;
+    public DashboardController(DataService data, FiturSales fitur) {
+        this.data  = data;
+        this.fitur = fitur;
     }
 
+    /** Sudah dijaga PenjagaSales: sampai di sini berarti sudah login. */
     @GetMapping("/sales")
-   public String halaman() {
+    public String halaman(Model model, HttpSession session) {
+        model.addAttribute("fiturAktif",   fitur.daftar());
+        model.addAttribute("adaPos",       fitur.adaPos());
+        model.addAttribute("namaPengguna", session.getAttribute(SalesLoginController.SESI_NAMA));
         return "index";
     }
 

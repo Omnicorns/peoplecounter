@@ -1,5 +1,5 @@
 /* =========================================================================
-   Tab Lama Pelayanan.
+   Tab Pelayanan Kasir.
 
    Berdiri sendiri, tidak menyentuh app.js. Data dari /api/scantime, diambil
    saat tab dibuka pertama kali. Export Excel lewat /api/scantime/export
@@ -79,6 +79,7 @@
 
         fetch('/api/scantime?' + p.toString(), { headers: { 'Accept': 'application/json' } })
             .then(function (r) {
+                if (r.status === 401) { keLogin(); return new Promise(function () {}); }
                 if (!r.ok) throw new Error('HTTP ' + r.status);
                 return r.json();
             })
@@ -94,6 +95,11 @@
                 sedangMuat = false;
                 pesan('Server tidak bisa dihubungi. ' + e.message, true);
             });
+    }
+
+    /* Session habis selagi halaman terbuka: kembali ke login, lalu ke sini lagi. */
+    function keLogin() {
+        window.location.href = '/sales/login?next=' + encodeURIComponent('/sales');
     }
 
     function pesan(teks, gagal) {
@@ -237,10 +243,11 @@
 
         fetch('/api/scantime/export?' + filter().toString())
             .then(function (r) {
+                if (r.status === 401) { keLogin(); return new Promise(function () {}); }
                 if (!r.ok) return r.text().then(function (t) { throw new Error(t || ('HTTP ' + r.status)); });
                 var cd = r.headers.get('Content-Disposition') || '';
                 var m  = /filename="([^"]+)"/.exec(cd);
-                return r.blob().then(function (b) { return { blob: b, nama: m ? m[1] : 'lama-pelayanan.xlsx' }; });
+                return r.blob().then(function (b) { return { blob: b, nama: m ? m[1] : 'pelayanan-kasir.xlsx' }; });
             })
             .then(function (x) {
                 var url = URL.createObjectURL(x.blob);
