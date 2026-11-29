@@ -81,16 +81,18 @@ public class ScanTimeController {
         Map<String, Object> r = scan.ringkasan(s, f);
         double ambang = ((Number) r.get("ambang_cepat")).doubleValue();
 
+        /* Judulnya sengaja kalimat biasa. Yang membaca halaman ini orang toko
+           dan finance, bukan orang statistik -- "pencilan" dan "apa adanya"
+           tidak berarti apa-apa buat mereka. Angka cara finance tidak ikut di
+           baris ini; tempatnya di panel pembanding, supaya baris KPI hanya
+           berisi satu angka yang jelas dipakai untuk apa. */
         List<Map<String, Object>> kpi = new ArrayList<>();
-        kpi.add(kartu("Rata-rata Pelayanan",  r.get("rata"),         "durasi", true));
-        kpi.add(kartu("Rata-rata Apa Adanya", r.get("rata_semua"),   "durasi", false));
-        kpi.add(kartu("Selesai ≤ " + bulat(ambang) + " " + scan.satuan(),
-                                              r.get("persen_cepat"), "persen", false));
-        kpi.add(kartu("Jumlah Struk",         r.get("struk_semua"),  "angka",  false));
-        kpi.add(kartu("Terlama",              r.get("terlama"),      "durasi", false));
-        kpi.add(kartu("Jumlah Kasir",         r.get("jml_kasir"),    "angka",  false));
-        kpi.add(kartu("Lantai",               r.get("jml_lantai"),   "angka",  false));
-        kpi.add(kartu("Pencilan Dibuang",     r.get("pencilan"),     "angka",  false));
+        kpi.add(kartu("Rata-rata Lama Pelayanan", r.get("rata"),        "durasi", true));
+        kpi.add(kartu("Dilayani Di Bawah " + bulat(ambang) + " Menit",
+                                                  r.get("persen_cepat"), "persen", false));
+        kpi.add(kartu("Jumlah Transaksi",         r.get("struk_semua"), "angka",  false));
+        kpi.add(kartu("Struk Janggal",            r.get("pencilan"),    "angka",  false));
+        kpi.add(kartu("Jumlah Kasir",             r.get("jml_kasir"),   "angka",  false));
         hasil.put("kpi", kpi);
         hasil.put("ringkas", r);
 

@@ -526,16 +526,22 @@ public class ScanTimeService {
             cacah.add(strukSemua[m]);
         }
 
+        /* Satu angka saja di grafik ini: rata-rata yang sudah bersih dari struk
+           janggal. Dulu garisnya memakai angka cara finance dan batangnya angka
+           bersih, dan dua garis yang bedanya 0,04 menit hanya membingungkan
+           tanpa memberi tahu apa pun. Perbandingan dengan finance punya
+           panelnya sendiri. */
         Map<String, Object> seri = new LinkedHashMap<>();
-        seri.put("nama",  "Rata-rata tanpa pencilan");
+        seri.put("nama",  "Rata-rata lama pelayanan");
         seri.put("warna", "#2563EB");
         seri.put("nilai", nilai);
 
         Map<String, Object> h = new LinkedHashMap<>();
-        h.put("label", label);
-        h.put("total", semua);                 // garis = angka apa adanya, sejajar finance
-        h.put("seri",  List.of(seri));
-        h.put("struk", cacah);
+        h.put("label",      label);
+        h.put("total",      nilai);
+        h.put("seri",       List.of(seri));
+        h.put("struk",      cacah);
+        h.put("cara_finance", semua);
         return h;
     }
 
@@ -582,11 +588,11 @@ public class ScanTimeService {
 
         String[] label = {
                 null,
-                "s/d " + bulat(e1),
-                bulat(e1) + " - " + bulat(e2),
-                bulat(e2) + " - " + bulat(e3),
-                bulat(e3) + " - " + bulat(batas),
-                "di atas " + bulat(batas) + " (pencilan)"
+                "Di bawah " + bulat(e1) + " menit",
+                bulat(e1) + " sampai " + bulat(e2) + " menit",
+                bulat(e2) + " sampai " + bulat(e3) + " menit",
+                bulat(e3) + " sampai " + bulat(batas) + " menit",
+                "Lebih dari " + bulat(batas) + " menit"
         };
 
         List<Map<String, Object>> hasil = new ArrayList<>();

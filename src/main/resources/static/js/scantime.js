@@ -49,9 +49,9 @@
         }
         if (v <= 0) return '-';
         if (v < 1)    return Math.round(v * 60) + ' dtk';
-        /* Di atas dua jam, menit sudah tidak terbaca sebagai lama pelayanan.
+        /* Lewat satu jam, menit sudah tidak terbaca sebagai lama pelayanan.
            Ditampilkan sebagai jam supaya ketara itu struk yang ditinggalkan. */
-        if (v >= 120) return tetap(v / 60, 1) + ' jam';
+        if (v >= 60) return tetap(v / 60, 1) + ' jam';
         return tetap(v, 2) + ' mnt';
     }
 
@@ -169,10 +169,10 @@
             G.batang(wJam, data.jam || [], {
                 warna: '#1D9E75',
                 format:     function (x) { return durasi(x.nilai); },
-                keterangan: function (x) { return G.angka(x.struk) + ' struk'; },
+                keterangan: function (x) { return G.angka(x.struk_semua || x.struk) + ' transaksi'; },
                 tip: function (x) {
                     return '<b>' + x.label + '</b><br>rata-rata ' + durasi(x.nilai)
-                         + '<br>' + G.angka(x.struk) + ' struk';
+                         + '<br>' + G.angka(x.struk_semua || x.struk) + ' transaksi';
                 }
             });
         }
@@ -182,7 +182,7 @@
             G.kolomTren(wTren, data.tren || { label: [], total: [], seri: [] }, {
                 format: durasi,
                 sumbu:  function (x) { return G.desimal(x, 1); },
-                judul:  'Apa adanya'
+                judul:  'Rata-rata'
             });
         }
 
@@ -191,10 +191,10 @@
             G.batang(wHari, data.hari || [], {
                 warna: '#7F77DD',
                 format:     function (x) { return durasi(x.nilai); },
-                keterangan: function (x) { return G.angka(x.struk) + ' struk'; },
+                keterangan: function (x) { return G.angka(x.struk_semua || x.struk) + ' transaksi'; },
                 tip: function (x) {
                     return '<b>' + x.label + '</b><br>rata-rata ' + durasi(x.nilai)
-                         + '<br>' + G.angka(x.struk) + ' struk';
+                         + '<br>' + G.angka(x.struk_semua || x.struk) + ' transaksi';
                 }
             });
         }
@@ -206,7 +206,7 @@
                 format:     function (x) { return G.angka(x.struk); },
                 keterangan: function (x) { return G.desimal(x.persen, 1) + '%'; },
                 tip: function (x) {
-                    return '<b>' + x.label + '</b><br>' + G.angka(x.struk) + ' struk<br>'
+                    return '<b>' + x.label + '</b><br>' + G.angka(x.struk) + ' transaksi<br>'
                          + G.desimal(x.persen, 1) + '% dari total';
                 }
             });
@@ -217,11 +217,11 @@
             G.batang(wLantai, data.lantai || [], {
                 warna: '#2A8FBD',
                 format:     function (x) { return durasi(x.nilai); },
-                keterangan: function (x) { return G.angka(x.struk_semua) + ' struk'; },
+                keterangan: function (x) { return G.angka(x.struk_semua) + ' transaksi'; },
                 tip: function (x) {
-                    return '<b>' + x.label + '</b><br>tanpa pencilan ' + durasi(x.nilai)
-                         + '<br>apa adanya ' + durasi(x.rata_semua)
-                         + '<br>' + G.angka(x.struk_semua) + ' struk';
+                    return '<b>' + x.label + '</b><br>rata-rata ' + durasi(x.nilai)
+                         + '<br>' + G.angka(x.struk_semua) + ' transaksi'
+                         + (x.pencilan ? '<br>' + G.angka(x.pencilan) + ' struk janggal' : '');
                 }
             });
         }
@@ -231,11 +231,11 @@
             G.batang(wTerm, data.terminal || [], {
                 warna: '#BA7517',
                 format:     function (x) { return durasi(x.nilai); },
-                keterangan: function (x) { return G.angka(x.struk) + ' struk'; },
+                keterangan: function (x) { return G.angka(x.struk_semua || x.struk) + ' transaksi'; },
                 tip: function (x) {
                     return '<b>' + x.label + '</b><br>rata-rata ' + durasi(x.nilai)
-                         + '<br>' + G.angka(x.struk) + ' struk'
-                         + '<br>terlama ' + durasi(x.terlama);
+                         + '<br>' + G.angka(x.struk_semua || x.struk) + ' transaksi'
+                         + '<br>paling lama ' + durasi(x.terlama);
                 }
             });
         }
@@ -243,14 +243,13 @@
         tabel();
     }
 
-    /* Dua kolom rata-rata sengaja berdampingan: yang kanan angka apa adanya,
-       yang harus sama dengan tarikan Odoo milik finance, dan yang kiri angka
-       setelah pencilan dibuang. Kalau keduanya jauh, selisihnya ada di kolom
-       pencilan dan terlama di sebelahnya. */
-    var KOLOM = '<thead><tr><th>%s</th><th class="ka">Struk</th>'
-              + '<th class="ka">Tanpa pencilan</th><th class="ka">Apa adanya</th>'
-              + '<th class="ka">Tercepat</th><th class="ka">Terlama</th>'
-              + '<th class="ka">Pencilan</th></tr></thead><tbody>';
+    /* Satu kolom rata-rata saja di sini, yang sudah bersih dari struk janggal.
+       Angka cara finance ada di panel pembanding sendiri -- dua kolom rata-rata
+       berdampingan tanpa keterangan cuma bikin orang bertanya mana yang benar. */
+    var KOLOM = '<thead><tr><th>%s</th><th class="ka">Transaksi</th>'
+              + '<th class="ka">Rata-rata</th><th class="ka">Tercepat</th>'
+              + '<th class="ka">Terlama</th><th class="ka">Struk Janggal</th>'
+              + '</tr></thead><tbody>';
 
     function isiTabel(id, judul, baris) {
         var t = document.getElementById(id);
@@ -264,7 +263,6 @@
             h += '<tr><td>' + x.label + '</td>'
                + '<td class="ka num">' + G.angka(x.struk_semua) + '</td>'
                + '<td class="ka num">' + durasi(x.nilai) + '</td>'
-               + '<td class="ka num">' + durasi(x.rata_semua) + '</td>'
                + '<td class="ka num">' + durasi(x.tercepat) + '</td>'
                + '<td class="ka num">' + durasi(x.terlama) + '</td>'
                + '<td class="ka num">' + G.angka(x.pencilan) + '</td></tr>';
@@ -272,9 +270,51 @@
         t.innerHTML = h + '</tbody>';
     }
 
+    /* Pembanding dengan finance. Selisihnya ditulis dalam detik, bukan menit:
+       bedanya di urutan 0,04 menit, yang kalau ditulis sebagai menit terbaca
+       "0,04" dan tidak berarti apa-apa. */
+    function tabelBanding() {
+        var t = document.getElementById('tabelScanBanding');
+        if (!t) return;
+        var baris = data.lantai || [];
+        if (!baris.length) {
+            t.innerHTML = '<tbody><tr><td class="kosong">Tidak ada data</td></tr></tbody>';
+            return;
+        }
+        var h = '<thead><tr><th>Lantai</th><th class="ka">Transaksi</th>'
+              + '<th class="ka">Rata-rata halaman ini<br><small>tanpa struk janggal</small></th>'
+              + '<th class="ka">Cara finance<br><small>semua struk dihitung</small></th>'
+              + '<th class="ka">Selisih</th></tr></thead><tbody>';
+        var nT = 0, sT = 0, sF = 0;
+        baris.forEach(function (x) {
+            var beda = (x.rata_semua - x.nilai) * 60;
+            nT += x.struk_semua;
+            sT += x.nilai      * x.struk_semua;
+            sF += x.rata_semua * x.struk_semua;
+            h += '<tr><td>' + x.label + '</td>'
+               + '<td class="ka num">' + G.angka(x.struk_semua) + '</td>'
+               + '<td class="ka num">' + durasi(x.nilai) + '</td>'
+               + '<td class="ka num">' + durasi(x.rata_semua) + '</td>'
+               + '<td class="ka num">' + (beda < 0.5 ? 'sama'
+                                          : '+' + G.desimal(beda, 0) + ' dtk') + '</td></tr>';
+        });
+        if (nT) {
+            var bedaT = (sF / nT - sT / nT) * 60;
+            h += '<tr class="total"><td><strong>Semua lantai</strong></td>'
+               + '<td class="ka num"><strong>' + G.angka(nT) + '</strong></td>'
+               + '<td class="ka num"><strong>' + durasi(sT / nT) + '</strong></td>'
+               + '<td class="ka num"><strong>' + durasi(sF / nT) + '</strong></td>'
+               + '<td class="ka num"><strong>' + (bedaT < 0.5 ? 'sama'
+                                          : '+' + G.desimal(bedaT, 0) + ' dtk')
+               + '</strong></td></tr>';
+        }
+        t.innerHTML = h + '</tbody>';
+    }
+
     function tabel() {
         isiTabel('tabelScanLantai', 'Lantai', data.lantai);
         isiTabel('tabelScanLokasi', 'Lokasi', data.lokasi);
+        tabelBanding();
     }
 
     /* ---------------- bagian milik POS ---------------- */
