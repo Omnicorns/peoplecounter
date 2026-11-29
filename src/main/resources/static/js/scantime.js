@@ -87,6 +87,7 @@
                 sedangMuat = false;
                 if (j.error) { pesan(j.error + (j.rinci ? ' (' + j.rinci + ')' : ''), true); return; }
                 data = j;
+                halamanPos = 1;
                 pesan('', false);
                 isiFilter();
                 gambar();
@@ -212,19 +213,32 @@
         tabelPos();
     }
 
+    /* Per POS dipecah per halaman: satu lokasi bisa punya puluhan mesin. */
+    var PER_HALAMAN = 10;
+    var halamanPos = 1;
+
     function tabelPos() {
         var t = document.getElementById('tabelScanPos');
+        var nav = document.getElementById('halamanPos');
         if (!t) return;
         var baris = data.pos || [];
         if (!baris.length) {
             t.innerHTML = '<tbody><tr><td class="kosong">Tidak ada data</td></tr></tbody>';
+            if (nav) nav.innerHTML = '';
             return;
         }
+
+        var jumlahHal = Math.ceil(baris.length / PER_HALAMAN);
+        if (halamanPos > jumlahHal) halamanPos = jumlahHal;
+        if (halamanPos < 1) halamanPos = 1;
+        var dari = (halamanPos - 1) * PER_HALAMAN;
+        var potong = baris.slice(dari, dari + PER_HALAMAN);
+
         var batas = G.desimal(data.meta.batas, 0);
         var h = '<thead><tr><th>POS</th><th>Lantai</th><th class="ka">Transaksi</th><th class="ka">Rata-rata</th>'
               + '<th class="ka">Tercepat</th><th class="ka">Terlama</th>'
               + '<th class="ka">&gt; ' + batas + ' mnt</th></tr></thead><tbody>';
-        baris.forEach(function (x) {
+        potong.forEach(function (x) {
             h += '<tr><td>' + aman(x.label) + '</td><td>' + aman(x.lantai || '-') + '</td>'
                + '<td class="ka num">' + G.angka(x.struk) + '</td>'
                + '<td class="ka num">' + durasi(x.nilai) + '</td>'
@@ -233,7 +247,31 @@
                + '<td class="ka num">' + G.angka(x.janggal) + '</td></tr>';
         });
         t.innerHTML = h + '</tbody>';
+
+        if (!nav) return;
+        if (jumlahHal <= 1) {
+            nav.innerHTML = '<span class="halaman-info">' + G.angka(baris.length) + ' POS</span>';
+            return;
+        }
+        nav.innerHTML =
+              '<span class="halaman-info">' + G.angka(dari + 1) + '–' + G.angka(dari + potong.length)
+            + ' dari ' + G.angka(baris.length) + ' POS</span>'
+            + '<span class="halaman-tombol">'
+            +   '<button type="button" class="btn btn-ghost" data-hal="' + (halamanPos - 1) + '"'
+            +     (halamanPos === 1 ? ' disabled' : '') + ' aria-label="Halaman sebelumnya">‹</button>'
+            +   '<span class="halaman-ke">' + halamanPos + ' / ' + jumlahHal + '</span>'
+            +   '<button type="button" class="btn btn-ghost" data-hal="' + (halamanPos + 1) + '"'
+            +     (halamanPos === jumlahHal ? ' disabled' : '') + ' aria-label="Halaman berikutnya">›</button>'
+            + '</span>';
     }
+
+    var navPos = document.getElementById('halamanPos');
+    if (navPos) navPos.addEventListener('click', function (ev) {
+        var b = ev.target.closest('button[data-hal]');
+        if (!b || b.disabled) return;
+        halamanPos = parseInt(b.getAttribute('data-hal'), 10) || 1;
+        tabelPos();
+    });
 
     /* ---------------- export ---------------- */
 

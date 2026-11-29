@@ -511,3 +511,12 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 1
 .pengguna form { margin: 0; }
 .pengguna-nama { font-size: 13px; color: var(--teks-2); white-space: nowrap; }
 @media (max-width: 759px) { .pengguna-nama { display: none; } }
+
+/* Pagination tabel Per POS. */
+.halaman { display: flex; align-items: center; justify-content: space-between;
+           gap: 12px; margin-top: 14px; flex-wrap: wrap; }
+.halaman-info { font-size: 12.5px; color: var(--teks-2); }
+.halaman-tombol { display: flex; align-items: center; gap: 8px; }
+.halaman-tombol .btn { min-width: 36px; padding: 6px 10px; font-size: 16px; line-height: 1; }
+.halaman-tombol .btn:disabled { opacity: .4; cursor: not-allowed; }
+.halaman-ke { font-size: 13px; color: var(--teks); min-width: 48px; text-align: center; }
