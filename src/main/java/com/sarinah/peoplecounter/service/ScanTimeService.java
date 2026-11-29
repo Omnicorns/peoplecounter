@@ -181,13 +181,23 @@ public class ScanTimeService {
             #SARING#
             GROUP BY #BULAN#, #LOKASI#, #TERMINAL#""");
 
-    /** Sebaran: lima ember, termasuk satu ember untuk pencilan. */
+    /**
+     * Sebaran: lima ember, termasuk satu ember untuk pencilan.
+     *
+     * EMBERNYA DIHITUNG DI SUBQUERY, bukan diulang di SELECT dan GROUP BY.
+     * NamedParameterJdbcTemplate mengganti tiap kemunculan :e1 dengan tanda
+     * tanya tersendiri, jadi kalau CASE yang sama ditulis dua kali, yang di
+     * SELECT memakai parameter ke-1 sampai ke-4 sementara yang di GROUP BY
+     * memakai ke-7 sampai ke-10. Bagi SQL Server itu dua ekspresi berlainan,
+     * dan hasilnya galat 8120 -- kolomnya dianggap tidak ada di GROUP BY.
+     * Ditulis sekali di dalam, dikelompokkan lewat aliasnya di luar.
+     */
     private static final String Q_SEBARAN = rakit("""
-            SELECT #BULAN# AS bulan, #LOKASI# AS lokasi, #EMBER# AS ember,
-                   COUNT(*) AS struk
-            FROM #TABEL# o
-            #SARING#
-            GROUP BY #BULAN#, #LOKASI#, #EMBER#""");
+            SELECT bulan, lokasi, ember, COUNT(*) AS struk
+            FROM (SELECT #BULAN# AS bulan, #LOKASI# AS lokasi, #EMBER# AS ember
+                  FROM #TABEL# o
+                  #SARING#) t
+            GROUP BY bulan, lokasi, ember""");
 
     /** Menempelkan potongan SQL. Bukan format printf -- SQL di sini ada yang berisi '%'. */
     private static String rakit(String pola) {
