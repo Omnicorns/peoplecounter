@@ -128,6 +128,31 @@ public class ScanTimeService {
     }
 
     /* ==========================================================
+       lantai
+       ==========================================================
+       Odoo tidak menyimpan lantai; yang ada nama POS-nya. Kode lantai ada di
+       bagian setelah tanda hubung: JKTTHM-DL101 dan JKTTHM-ML102 sama-sama
+       Floor 1, JKTTHM-DGF02 Floor GF. Huruf pertama (D/M) jenis mesin, bukan
+       lantai. Diuji terhadap kolom Floor di tarikan finance: cocok untuk
+       semua POS kecuali JKTTHM-R01, yang namanya tidak memuat kode lantai.
+       Labelnya sama dengan tab Lokasi & Lantai. */
+
+    private static final java.util.regex.Pattern POLA_LANTAI =
+            java.util.regex.Pattern.compile("L\\s*([1-9])");
+
+    static String lantai(String pos) {
+        if (pos == null || pos.isBlank()) return KOSONG;
+        String t = pos.trim().toUpperCase(java.util.Locale.ROOT);
+        int garis = t.lastIndexOf('-');
+        String kode = (garis >= 0 && garis + 1 < t.length()) ? t.substring(garis + 1) : t;
+        if (kode.contains("GF")) return "Floor GF";
+        if (kode.contains("LG")) return "Floor LG";
+        if (kode.contains("UG")) return "Floor UG";
+        java.util.regex.Matcher m = POLA_LANTAI.matcher(kode);
+        return m.find() ? "Floor " + m.group(1) : KOSONG;
+    }
+
+    /* ==========================================================
        bean
        ========================================================== */
 
@@ -203,8 +228,8 @@ public class ScanTimeService {
        data
        ========================================================== */
 
-    /** Satu baris grain: bulan x lokasi x POS x kasir x hari x jam. */
-    public record Baris(int bulan, String lokasi, String pos, String kasir, int hari, int jam,
+    /** Satu baris grain: bulan x lokasi x POS x kasir x hari x jam. Lantai ikut POS. */
+    public record Baris(int bulan, String lokasi, String lantai, String pos, String kasir, int hari, int jam,
                         long nSemua, long n, double total, double maks, double mins,
                         long b1, long b2, long b3, long b4) {
         long janggal() { return nSemua - n; }
@@ -229,7 +254,8 @@ public class ScanTimeService {
 
         long t0 = System.currentTimeMillis();
         List<Baris> baris = jdbc().query(rakit(Q_GRAIN), param(tahun, null), (rs, i) -> new Baris(
-                rs.getInt("bulan"), rs.getString("lokasi"), rs.getString("pos"), rs.getString("kasir"),
+                rs.getInt("bulan"), rs.getString("lokasi"), lantai(rs.getString("pos")),
+                rs.getString("pos"), rs.getString("kasir"),
                 rs.getInt("hari"), rs.getInt("jam"),
                 rs.getLong("n_semua"), rs.getLong("n"), rs.getDouble("total"),
                 rs.getDouble("maks"), rs.getDouble("mins"),
@@ -275,28 +301,33 @@ public class ScanTimeService {
        filter
        ========================================================== */
 
-    public record Filter(Integer bulan, String lokasi, String pos, String kasir) {
+    public record Filter(Integer bulan, String lokasi, String lantai, String pos, String kasir) {
 
         private static boolean kosong(String s) { return s == null || s.isBlank(); }
 
         private boolean bulanCocok(Baris b)  { return bulan == null || b.bulan() == bulan; }
         private boolean lokasiCocok(Baris b) { return kosong(lokasi) || lokasi.equals(b.lokasi()); }
+        private boolean lantaiCocok(Baris b) { return kosong(lantai) || lantai.equals(b.lantai()); }
         private boolean posCocok(Baris b)    { return kosong(pos)    || pos.equals(b.pos()); }
         private boolean kasirCocok(Baris b)  { return kosong(kasir)  || kasir.equals(b.kasir()); }
+
+        /** Untuk export, yang lantainya baru diketahui per baris. */
+        boolean lantaiCocok(String posBaris) { return kosong(lantai) || lantai.equals(ScanTimeService.lantai(posBaris)); }
 
         boolean cocok(Baris b) {
             return bulanCocok(b) && cocokTanpaBulan(b);
         }
 
         boolean cocokTanpaBulan(Baris b) {
-            return lokasiCocok(b) && posCocok(b) && kasirCocok(b);
+            return lokasiCocok(b) && lantaiCocok(b) && posCocok(b) && kasirCocok(b);
         }
 
         /* Untuk mengisi tiap daftar pilihan: semua filter kecuali dirinya
            sendiri, supaya daftar saling menyempit tanpa mengunci diri. */
-        boolean cocokTanpaLokasi(Baris b) { return bulanCocok(b) && posCocok(b) && kasirCocok(b); }
-        boolean cocokTanpaPos(Baris b)    { return bulanCocok(b) && lokasiCocok(b) && kasirCocok(b); }
-        boolean cocokTanpaKasir(Baris b)  { return bulanCocok(b) && lokasiCocok(b) && posCocok(b); }
+        boolean cocokTanpaLokasi(Baris b) { return bulanCocok(b) && lantaiCocok(b) && posCocok(b) && kasirCocok(b); }
+        boolean cocokTanpaLantai(Baris b) { return bulanCocok(b) && lokasiCocok(b) && posCocok(b) && kasirCocok(b); }
+        boolean cocokTanpaPos(Baris b)    { return bulanCocok(b) && lokasiCocok(b) && lantaiCocok(b) && kasirCocok(b); }
+        boolean cocokTanpaKasir(Baris b)  { return bulanCocok(b) && lokasiCocok(b) && lantaiCocok(b) && posCocok(b); }
     }
 
     /* ==========================================================
@@ -402,9 +433,11 @@ public class ScanTimeService {
         return h;
     }
 
-    /** Per POS, urut nama. */
+    /** Per POS, urut nama, beserta lantainya. */
     public List<Map<String, Object>> perPos(Snapshot s, Filter f) {
-        return kelompok(s, f, Baris::pos);
+        List<Map<String, Object>> h = kelompok(s, f, Baris::pos);
+        for (Map<String, Object> m : h) m.put("lantai", lantai(String.valueOf(m.get("label"))));
+        return h;
     }
 
     public List<Map<String, Object>> sebaran(Snapshot s, Filter f) {
@@ -434,6 +467,12 @@ public class ScanTimeService {
     public List<String> daftarLokasi(Snapshot s, Filter f) {
         Set<String> h = new TreeSet<>();
         for (Baris b : s.baris()) if (f.cocokTanpaLokasi(b)) h.add(b.lokasi());
+        return new ArrayList<>(h);
+    }
+
+    public List<String> daftarLantai(Snapshot s, Filter f) {
+        Set<String> h = new TreeSet<>();
+        for (Baris b : s.baris()) if (f.cocokTanpaLantai(b)) h.add(b.lantai());
         return new ArrayList<>(h);
     }
 
@@ -502,7 +541,7 @@ public class ScanTimeService {
             List<Object> nilai = new ArrayList<>();
             String sql = sqlDetail(tahun, f, nilai);
 
-            int[] lebar = { 12, 10, 9, 6, 20, 24, 26, 26, 12, 10 };
+            int[] lebar = { 12, 10, 9, 6, 20, 10, 24, 26, 26, 12, 10 };
             try (Connection c = ds.getConnection()) {
                 boolean semula = c.getAutoCommit();
                 c.setAutoCommit(false);
@@ -515,10 +554,14 @@ public class ScanTimeService {
                                  "Lama Pelayanan " + tahun, lebar)) {
 
                         x.baris().teks("Tanggal").teks("Waktu").teks("Hari").teks("Jam")
-                                 .teks("Lokasi").teks("POS").teks("Kasir").teks("No. Struk")
+                                 .teks("Lokasi").teks("Lantai").teks("POS").teks("Kasir").teks("No. Struk")
                                  .teks("Lama (menit)").teks("> " + bulat(batas) + " mnt").judul();
 
                         while (rs.next()) {
+                            /* Lantai tidak ada di Odoo, jadi disaring di sini,
+                               bukan di WHERE. */
+                            String pos = rs.getString("pos");
+                            if (!f.lantaiCocok(pos)) continue;
                             if (x.jumlahBaris() >= ExcelAliran.BARIS_MAKS) {
                                 x.baris().teks("Dipotong: melebihi batas baris Excel. "
                                         + "Pilih bulan atau POS untuk mempersempit.").selesai();
@@ -530,7 +573,8 @@ public class ScanTimeService {
                                      .teks(NAMA_HARI.get(w.getDayOfWeek().getValue() - 1))
                                      .angka(w.getHour())
                                      .teks(rs.getString("lokasi"))
-                                     .teks(rs.getString("pos"))
+                                     .teks(lantai(pos))
+                                     .teks(pos)
                                      .teks(rs.getString("kasir"))
                                      .teks(rs.getString("struk"))
                                      .desimal(v)

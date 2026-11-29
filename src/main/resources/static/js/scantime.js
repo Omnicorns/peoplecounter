@@ -22,6 +22,7 @@
     var fTahun  = document.getElementById('stTahun');
     var fBulan  = document.getElementById('stBulan');
     var fLokasi = document.getElementById('stLokasi');
+    var fLantai = document.getElementById('stLantai');
     var fPos    = document.getElementById('stPos');
     var fKasir  = document.getElementById('stKasir');
 
@@ -62,6 +63,7 @@
         if (fTahun && fTahun.value) p.set('tahun', fTahun.value);
         if (fBulan && fBulan.value) p.set('bulan', fBulan.value);
         if (fLokasi && fLokasi.value) p.set('lokasi', fLokasi.value);
+        if (fLantai && fLantai.value) p.set('lantai', fLantai.value);
         if (fPos   && fPos.value)   p.set('pos',   fPos.value);
         if (fKasir && fKasir.value) p.set('kasir', fKasir.value);
         return p;
@@ -134,6 +136,7 @@
             tahunTerisi = true;
         }
         isiPilihan(fLokasi, 'Semua', (p.lokasi || []).slice());
+        isiPilihan(fLantai, 'Semua', (p.lantai || []).slice());
         isiPilihan(fPos,   'Semua', (p.pos   || []).slice());
         isiPilihan(fKasir, 'Semua', (p.kasir || []).slice());
 
@@ -210,11 +213,11 @@
             return;
         }
         var batas = G.desimal(data.meta.batas, 0);
-        var h = '<thead><tr><th>POS</th><th class="ka">Transaksi</th><th class="ka">Rata-rata</th>'
+        var h = '<thead><tr><th>POS</th><th>Lantai</th><th class="ka">Transaksi</th><th class="ka">Rata-rata</th>'
               + '<th class="ka">Tercepat</th><th class="ka">Terlama</th>'
               + '<th class="ka">&gt; ' + batas + ' mnt</th></tr></thead><tbody>';
         baris.forEach(function (x) {
-            h += '<tr><td>' + aman(x.label) + '</td>'
+            h += '<tr><td>' + aman(x.label) + '</td><td>' + aman(x.lantai || '-') + '</td>'
                + '<td class="ka num">' + G.angka(x.struk) + '</td>'
                + '<td class="ka num">' + durasi(x.nilai) + '</td>'
                + '<td class="ka num">' + durasi(x.tercepat) + '</td>'
@@ -284,11 +287,12 @@
     /* Ganti tahun: daftar lokasi, POS, dan kasir tahun lalu belum tentu ada tahun ini. */
     if (fTahun) fTahun.addEventListener('change', function () {
         if (fLokasi) fLokasi.value = '';
+        if (fLantai) fLantai.value = '';
         if (fPos)   fPos.value = '';
         if (fKasir) fKasir.value = '';
         muat(false);
     });
-    ['stBulan', 'stLokasi', 'stPos', 'stKasir'].forEach(function (id) {
+    ['stBulan', 'stLokasi', 'stLantai', 'stPos', 'stKasir'].forEach(function (id) {
         var el = document.getElementById(id);
         if (el) el.addEventListener('change', function () { muat(false); });
     });
