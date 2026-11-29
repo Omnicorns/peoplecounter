@@ -21,6 +21,7 @@
     var elPesan = document.getElementById('scanPesan');
     var fTahun  = document.getElementById('stTahun');
     var fBulan  = document.getElementById('stBulan');
+    var fLokasi = document.getElementById('stLokasi');
     var fPos    = document.getElementById('stPos');
     var fKasir  = document.getElementById('stKasir');
 
@@ -60,6 +61,7 @@
         var p = new URLSearchParams();
         if (fTahun && fTahun.value) p.set('tahun', fTahun.value);
         if (fBulan && fBulan.value) p.set('bulan', fBulan.value);
+        if (fLokasi && fLokasi.value) p.set('lokasi', fLokasi.value);
         if (fPos   && fPos.value)   p.set('pos',   fPos.value);
         if (fKasir && fKasir.value) p.set('kasir', fKasir.value);
         return p;
@@ -131,6 +133,7 @@
             }
             tahunTerisi = true;
         }
+        isiPilihan(fLokasi, 'Semua', (p.lokasi || []).slice());
         isiPilihan(fPos,   'Semua', (p.pos   || []).slice());
         isiPilihan(fKasir, 'Semua', (p.kasir || []).slice());
 
@@ -278,13 +281,14 @@
 
     if (!panel.classList.contains('tersembunyi')) setTimeout(function () { muat(false); }, 300);
 
-    /* Ganti tahun: daftar POS dan kasir tahun lalu belum tentu ada tahun ini. */
+    /* Ganti tahun: daftar lokasi, POS, dan kasir tahun lalu belum tentu ada tahun ini. */
     if (fTahun) fTahun.addEventListener('change', function () {
+        if (fLokasi) fLokasi.value = '';
         if (fPos)   fPos.value = '';
         if (fKasir) fKasir.value = '';
         muat(false);
     });
-    ['stBulan', 'stPos', 'stKasir'].forEach(function (id) {
+    ['stBulan', 'stLokasi', 'stPos', 'stKasir'].forEach(function (id) {
         var el = document.getElementById(id);
         if (el) el.addEventListener('change', function () { muat(false); });
     });

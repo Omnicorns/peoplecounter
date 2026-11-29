@@ -24,7 +24,7 @@ import java.util.Map;
  *   GET /api/scantime         angka untuk dashboard, dari memori
  *   GET /api/scantime/export  daftar struk dalam Excel, langsung dari Odoo
  *
- * Filter keduanya sama: tahun, bulan, pos, kasir.
+ * Filter keduanya sama: tahun, bulan, lokasi, pos, kasir.
  */
 @RestController
 public class ScanTimeController {
@@ -42,6 +42,7 @@ public class ScanTimeController {
     public ResponseEntity<Map<String, Object>> scantime(
             @RequestParam(required = false) Integer tahun,
             @RequestParam(required = false) Integer bulan,
+            @RequestParam(required = false) String  lokasi,
             @RequestParam(required = false) String  pos,
             @RequestParam(required = false) String  kasir,
             @RequestParam(defaultValue = "false") boolean muatUlang) {
@@ -59,7 +60,7 @@ public class ScanTimeController {
                                             "rinci", String.valueOf(e.getMessage())));
         }
 
-        ScanTimeService.Filter f = new ScanTimeService.Filter(bulan, pos, kasir);
+        ScanTimeService.Filter f = new ScanTimeService.Filter(bulan, lokasi, pos, kasir);
         Map<String, Object> r = scan.ringkasan(s, f);
 
         Map<String, Object> hasil = new LinkedHashMap<>();
@@ -72,7 +73,8 @@ public class ScanTimeController {
 
         Map<String, Object> pilihan = new LinkedHashMap<>();
         pilihan.put("tahun", daftarTahun(th));
-        pilihan.put("pos",   scan.daftarPos(s, f));
+        pilihan.put("lokasi", scan.daftarLokasi(s, f));
+        pilihan.put("pos",    scan.daftarPos(s, f));
         pilihan.put("kasir", scan.daftarKasir(s, f));
         hasil.put("pilihan", pilihan);
 
@@ -96,6 +98,7 @@ public class ScanTimeController {
     public void export(
             @RequestParam(required = false) Integer tahun,
             @RequestParam(required = false) Integer bulan,
+            @RequestParam(required = false) String  lokasi,
             @RequestParam(required = false) String  pos,
             @RequestParam(required = false) String  kasir,
             HttpServletResponse resp) throws IOException {
@@ -108,7 +111,7 @@ public class ScanTimeController {
             /* Header baru dipasang di dalam buka(), yang dipanggil servis
                setelah query Odoo berhasil. Kalau gagal sebelum itu, respons
                masih kosong dan bisa diisi pesan galat biasa. */
-            scan.export(th, new ScanTimeService.Filter(bulan, pos, kasir), () -> {
+            scan.export(th, new ScanTimeService.Filter(bulan, lokasi, pos, kasir), () -> {
                 resp.setContentType(
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
                 resp.setHeader("Content-Disposition", "attachment; filename=\"" + nama + "\"");

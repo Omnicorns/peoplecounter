@@ -73,6 +73,7 @@ public class ScanTimeService {
 
     private static final String KOLOM_DASAR = """
             (o.date_order + INTERVAL '7 hour')                       AS waktu,
+            COALESCE(NULLIF(TRIM(o.loc_name), ''), '-')              AS lokasi,
             COALESCE(NULLIF(TRIM(c.name), ''), '-')                  AS pos,
             COALESCE(NULLIF(TRIM(o.cashier), ''), '-')               AS kasir,
             CAST(o.scan_time_min_timee_order AS double precision)    AS v""";
@@ -83,10 +84,11 @@ public class ScanTimeService {
               AND o.date_order <  :akhir
               AND o.scan_time_min_timee_order > 0""";
 
-    /** Grain untuk dashboard. Ember sebaran ikut dihitung di sini sebagai agregat. */
+    /** Grain untuk dashboard. Ember sebaran ikut dihitung di sini sebagai agregat.
+        Lokasi tidak melipatgandakan baris: satu POS hanya ada di satu lokasi. */
     private static final String Q_GRAIN = """
             SELECT CAST(EXTRACT(MONTH  FROM waktu) AS int)     AS bulan,
-                   pos, kasir,
+                   lokasi, pos, kasir,
                    CAST(EXTRACT(ISODOW FROM waktu) AS int) - 1 AS hari,
                    CAST(EXTRACT(HOUR   FROM waktu) AS int)     AS jam,
                    COUNT(*)                                         AS n_semua,
@@ -102,11 +104,11 @@ public class ScanTimeService {
                   FROM #SUMBER# o
                   LEFT JOIN #POS# c ON c.id = o.config_id
                   #SARING#) t
-            GROUP BY 1, 2, 3, 4, 5""";
+            GROUP BY 1, 2, 3, 4, 5, 6""";
 
     /** Per struk, untuk export. Filter POS dan kasir disisipkan bila dipilih. */
     private static final String Q_DETAIL = """
-            SELECT waktu, pos, kasir, struk, v
+            SELECT waktu, lokasi, pos, kasir, struk, v
             FROM (SELECT #KOLOM#,
                          o.pos_reference AS struk,
                          o.date_order    AS urut
@@ -201,8 +203,8 @@ public class ScanTimeService {
        data
        ========================================================== */
 
-    /** Satu baris grain: bulan x POS x kasir x hari x jam. */
-    public record Baris(int bulan, String pos, String kasir, int hari, int jam,
+    /** Satu baris grain: bulan x lokasi x POS x kasir x hari x jam. */
+    public record Baris(int bulan, String lokasi, String pos, String kasir, int hari, int jam,
                         long nSemua, long n, double total, double maks, double mins,
                         long b1, long b2, long b3, long b4) {
         long janggal() { return nSemua - n; }
@@ -227,7 +229,7 @@ public class ScanTimeService {
 
         long t0 = System.currentTimeMillis();
         List<Baris> baris = jdbc().query(rakit(Q_GRAIN), param(tahun, null), (rs, i) -> new Baris(
-                rs.getInt("bulan"), rs.getString("pos"), rs.getString("kasir"),
+                rs.getInt("bulan"), rs.getString("lokasi"), rs.getString("pos"), rs.getString("kasir"),
                 rs.getInt("hari"), rs.getInt("jam"),
                 rs.getLong("n_semua"), rs.getLong("n"), rs.getDouble("total"),
                 rs.getDouble("maks"), rs.getDouble("mins"),
@@ -273,30 +275,28 @@ public class ScanTimeService {
        filter
        ========================================================== */
 
-    public record Filter(Integer bulan, String pos, String kasir) {
+    public record Filter(Integer bulan, String lokasi, String pos, String kasir) {
 
         private static boolean kosong(String s) { return s == null || s.isBlank(); }
 
+        private boolean bulanCocok(Baris b)  { return bulan == null || b.bulan() == bulan; }
+        private boolean lokasiCocok(Baris b) { return kosong(lokasi) || lokasi.equals(b.lokasi()); }
+        private boolean posCocok(Baris b)    { return kosong(pos)    || pos.equals(b.pos()); }
+        private boolean kasirCocok(Baris b)  { return kosong(kasir)  || kasir.equals(b.kasir()); }
+
         boolean cocok(Baris b) {
-            return cocokTanpaBulan(b) && (bulan == null || b.bulan() == bulan);
+            return bulanCocok(b) && cocokTanpaBulan(b);
         }
 
         boolean cocokTanpaBulan(Baris b) {
-            return (kosong(pos)   || pos.equals(b.pos()))
-                && (kosong(kasir) || kasir.equals(b.kasir()));
+            return lokasiCocok(b) && posCocok(b) && kasirCocok(b);
         }
 
-        /** Untuk mengisi daftar POS: semua filter kecuali POS itu sendiri. */
-        boolean cocokTanpaPos(Baris b) {
-            return (bulan == null || b.bulan() == bulan)
-                && (kosong(kasir) || kasir.equals(b.kasir()));
-        }
-
-        /** Untuk mengisi daftar kasir: semua filter kecuali kasir itu sendiri. */
-        boolean cocokTanpaKasir(Baris b) {
-            return (bulan == null || b.bulan() == bulan)
-                && (kosong(pos) || pos.equals(b.pos()));
-        }
+        /* Untuk mengisi tiap daftar pilihan: semua filter kecuali dirinya
+           sendiri, supaya daftar saling menyempit tanpa mengunci diri. */
+        boolean cocokTanpaLokasi(Baris b) { return bulanCocok(b) && posCocok(b) && kasirCocok(b); }
+        boolean cocokTanpaPos(Baris b)    { return bulanCocok(b) && lokasiCocok(b) && kasirCocok(b); }
+        boolean cocokTanpaKasir(Baris b)  { return bulanCocok(b) && lokasiCocok(b) && posCocok(b); }
     }
 
     /* ==========================================================
@@ -431,6 +431,12 @@ public class ScanTimeService {
         return h;
     }
 
+    public List<String> daftarLokasi(Snapshot s, Filter f) {
+        Set<String> h = new TreeSet<>();
+        for (Baris b : s.baris()) if (f.cocokTanpaLokasi(b)) h.add(b.lokasi());
+        return new ArrayList<>(h);
+    }
+
     public List<String> daftarPos(Snapshot s, Filter f) {
         Set<String> h = new TreeSet<>();
         for (Baris b : s.baris()) if (f.cocokTanpaPos(b)) h.add(b.pos());
@@ -496,7 +502,7 @@ public class ScanTimeService {
             List<Object> nilai = new ArrayList<>();
             String sql = sqlDetail(tahun, f, nilai);
 
-            int[] lebar = { 12, 10, 9, 6, 24, 26, 26, 12, 10 };
+            int[] lebar = { 12, 10, 9, 6, 20, 24, 26, 26, 12, 10 };
             try (Connection c = ds.getConnection()) {
                 boolean semula = c.getAutoCommit();
                 c.setAutoCommit(false);
@@ -509,7 +515,7 @@ public class ScanTimeService {
                                  "Lama Pelayanan " + tahun, lebar)) {
 
                         x.baris().teks("Tanggal").teks("Waktu").teks("Hari").teks("Jam")
-                                 .teks("POS").teks("Kasir").teks("No. Struk")
+                                 .teks("Lokasi").teks("POS").teks("Kasir").teks("No. Struk")
                                  .teks("Lama (menit)").teks("> " + bulat(batas) + " mnt").judul();
 
                         while (rs.next()) {
@@ -523,6 +529,7 @@ public class ScanTimeService {
                             x.baris().tanggal(w).jam(w)
                                      .teks(NAMA_HARI.get(w.getDayOfWeek().getValue() - 1))
                                      .angka(w.getHour())
+                                     .teks(rs.getString("lokasi"))
                                      .teks(rs.getString("pos"))
                                      .teks(rs.getString("kasir"))
                                      .teks(rs.getString("struk"))
@@ -544,14 +551,18 @@ public class ScanTimeService {
     }
 
     /**
-     * SQL export dengan parameter posisi. Ditulis sendiri karena hanya empat
-     * dan urutannya pasti: awal, akhir, lalu pos dan kasir bila dipilih.
+     * SQL export dengan parameter posisi. Ditulis sendiri karena jumlahnya
+     * sedikit dan urutannya pasti: awal, akhir, lalu lokasi, pos, kasir bila dipilih.
      */
     String sqlDetail(int tahun, Filter f, List<Object> nilai) {
         MapSqlParameterSource p = param(tahun, f.bulan());
         nilai.add(p.getValue("awal"));
         nilai.add(p.getValue("akhir"));
         StringBuilder tambahan = new StringBuilder();
+        if (f.lokasi() != null && !f.lokasi().isBlank()) {
+            tambahan.append(" AND lokasi = ?");
+            nilai.add(f.lokasi());
+        }
         if (f.pos() != null && !f.pos().isBlank()) {
             tambahan.append(" AND pos = ?");
             nilai.add(f.pos());
