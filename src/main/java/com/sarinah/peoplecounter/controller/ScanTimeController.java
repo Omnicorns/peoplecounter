@@ -30,7 +30,7 @@ public class ScanTimeController {
             DateTimeFormatter.ofPattern("dd MMM yyyy HH:mm:ss");
 
     /** Di bawah ini rata-ratanya terlalu mudah terguncang satu transaksi. */
-    private static final int MIN_STRUK_KASIR = 20;
+    private static final int MIN_STRUK = 20;
 
     private final ScanTimeService scan;
 
@@ -68,6 +68,7 @@ public class ScanTimeController {
         meta.put("bulan",      bulan);
         meta.put("satuan",     scan.satuan());
         meta.put("batas",      scan.batas());
+        meta.put("ember",      scan.ember());
         meta.put("waktuAmbil", s.diambil().format(JAM));
         meta.put("detik",      s.detik());
         hasil.put("meta", meta);
@@ -87,9 +88,15 @@ public class ScanTimeController {
         kpi.add(kartu("Pencilan Dibuang",    r.get("pencilan"),   "angka",  false));
         hasil.put("kpi", kpi);
 
-        hasil.put("kasir",  scan.perKasir(s, f, MIN_STRUK_KASIR, 20));
-        hasil.put("jam",    scan.perJam(s, f));
-        hasil.put("lokasi", scan.perLokasi(s, f));
+        /* Nama kasir sengaja tidak dikeluarkan. Dashboard ini terbuka tanpa
+           login, dan kecepatan kerja orang bukan hal yang pantas dipajang di
+           sana. Grain per kasir hanya dipakai untuk menghitung ada berapa. */
+        hasil.put("tren",     scan.perBulan(s, f));
+        hasil.put("jam",      scan.perJam(s, f));
+        hasil.put("hari",     scan.perHari(s, f));
+        hasil.put("sebaran",  scan.sebaran(s, f));
+        hasil.put("terminal", scan.perTerminal(s, f, MIN_STRUK, 20));
+        hasil.put("lokasi",   scan.perLokasi(s, f));
 
         return ResponseEntity.ok(hasil);
     }

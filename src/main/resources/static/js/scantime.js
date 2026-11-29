@@ -151,9 +151,38 @@
             });
         }
 
-        var wKasir = document.getElementById('chart-scan-kasir');
-        if (wKasir) {
-            G.batang(wKasir, data.kasir || [], {
+        var wTren = document.getElementById('chart-scan-tren');
+        if (wTren) G.kolomTren(wTren, data.tren || { label: [], total: [], seri: [] });
+
+        var wHari = document.getElementById('chart-scan-hari');
+        if (wHari) {
+            G.batang(wHari, data.hari || [], {
+                warna: '#7F77DD',
+                format:     function (x) { return durasi(x.nilai); },
+                keterangan: function (x) { return G.angka(x.struk) + ' struk'; },
+                tip: function (x) {
+                    return '<b>' + x.label + '</b><br>rata-rata ' + durasi(x.nilai)
+                         + '<br>' + G.angka(x.struk) + ' struk';
+                }
+            });
+        }
+
+        var wSebar = document.getElementById('chart-scan-sebaran');
+        if (wSebar) {
+            G.batang(wSebar, data.sebaran || [], {
+                warna: '#D4537E',
+                format:     function (x) { return G.angka(x.struk); },
+                keterangan: function (x) { return G.desimal(x.persen, 1) + '%'; },
+                tip: function (x) {
+                    return '<b>' + x.label + '</b><br>' + G.angka(x.struk) + ' struk<br>'
+                         + G.desimal(x.persen, 1) + '% dari total';
+                }
+            });
+        }
+
+        var wTerm = document.getElementById('chart-scan-terminal');
+        if (wTerm) {
+            G.batang(wTerm, data.terminal || [], {
                 warna: '#BA7517',
                 format:     function (x) { return durasi(x.nilai); },
                 keterangan: function (x) { return G.angka(x.struk) + ' struk'; },

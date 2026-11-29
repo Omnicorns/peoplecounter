@@ -292,6 +292,13 @@
 
             <section class="kpi-baris" id="kpiScan"></section>
 
+            <section class="panel panel-tren">
+                <h2>Tren Durasi per Bulan</h2>
+                <p class="ket">Membaik atau memburuk sepanjang tahun. Filter bulan tidak
+                    berlaku di panel ini &mdash; bulan adalah sumbunya.</p>
+                <div id="chart-scan-tren" class="wadah-chart"></div>
+            </section>
+
             <section class="panel">
                 <h2>Durasi per Jam</h2>
                 <p class="ket">Jam mana pelayanan paling lambat. Berguna untuk menentukan
@@ -301,10 +308,25 @@
 
             <div class="grid-2">
                 <section class="panel">
-                    <h2>Kasir Paling Lambat</h2>
-                    <p class="ket">20 teratas, minimal 20 struk &mdash; di bawah itu
-                        rata-ratanya terlalu mudah terguncang satu transaksi.</p>
-                    <div id="chart-scan-kasir" class="bar-chart"></div>
+                    <h2>Sebaran Durasi</h2>
+                    <p class="ket">Berapa banyak transaksi di tiap rentang waktu. Lebih jujur
+                        daripada satu angka rata-rata &mdash; di sini kelihatan apakah
+                        pelayanan merata atau terbelah.</p>
+                    <div id="chart-scan-sebaran" class="bar-chart"></div>
+                </section>
+                <section class="panel">
+                    <h2>Durasi per Hari</h2>
+                    <p class="ket">Senin sampai Minggu, untuk melihat pola akhir pekan.</p>
+                    <div id="chart-scan-hari" class="bar-chart"></div>
+                </section>
+            </div>
+
+            <div class="grid-2">
+                <section class="panel">
+                    <h2>Durasi per Terminal Kasir</h2>
+                    <p class="ket">20 teratas, minimal 20 struk. Mesin yang konsisten lebih
+                        lambat biasanya soal perangkat atau tata letak, bukan orangnya.</p>
+                    <div id="chart-scan-terminal" class="bar-chart"></div>
                 </section>
                 <section class="panel">
                     <h2>Ringkas per Lokasi</h2>
