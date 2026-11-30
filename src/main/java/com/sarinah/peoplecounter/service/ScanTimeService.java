@@ -424,10 +424,12 @@ public class ScanTimeService {
         }
         List<String> label = new ArrayList<>();
         List<Double> nilai = new ArrayList<>();
+        List<Long>   cacah = new ArrayList<>();
         for (int m = 1; m <= 12; m++) {
             if (k[m].nSemua == 0) continue;
             label.add(NAMA_BULAN.get(m - 1));
             nilai.add(k[m].rata());
+            cacah.add(k[m].nSemua);
         }
         Map<String, Object> seri = new LinkedHashMap<>();
         seri.put("nama",  "Rata-rata");
@@ -438,9 +440,17 @@ public class ScanTimeService {
         h.put("label", label);
         h.put("total", nilai);
         h.put("seri",  List.of(seri));
+        h.put("struk", cacah);
         return h;
     }
 
+    /**
+     * Per jam transaksi (WIB): 10.00 – 11.00, 11.00 – 12.00, dan seterusnya.
+     *
+     * Jam dengan kurang dari MIN_PER_JAM transaksi tidak ditampilkan: dua
+     * struk dini hari bisa menghasilkan batang terpanjang dan terbaca sebagai
+     * jam terburuk, padahal hanya kebetulan.
+     */
     public List<Map<String, Object>> perJam(Snapshot s, Filter f) {
         Kumpul[] k = baru(24);
         for (Baris b : s.baris()) {
@@ -448,7 +458,8 @@ public class ScanTimeService {
         }
         List<Map<String, Object>> h = new ArrayList<>();
         for (int i = 0; i < 24; i++) {
-            if (k[i].nSemua > 0) h.add(k[i].sel(String.format("%02d:00", i)));
+            if (k[i].nSemua < MIN_PER_JAM) continue;
+            h.add(k[i].sel(String.format("%02d.00 – %02d.00", i, i + 1)));
         }
         return h;
     }
@@ -477,17 +488,21 @@ public class ScanTimeService {
         for (Baris b : s.baris()) if (f.cocok(b)) k.tambah(b);
 
         long[] isiEmber = { k.b1, k.b2, k.b3, k.b4, k.janggal() };
+        /* Rentang dan artinya, supaya tidak perlu menebak apa maksud angkanya.
+           Rentang ikut scantime.ember dan scantime.batas. */
         String[] label = {
-                "< " + bulat(e1) + " mnt",
-                bulat(e1) + "–" + bulat(e2) + " mnt",
-                bulat(e2) + "–" + bulat(e3) + " mnt",
-                bulat(e3) + "–" + bulat(batas) + " mnt",
-                "> " + bulat(batas) + " mnt"
+                "Di bawah " + bulat(e1) + " menit",
+                bulat(e1) + " – " + bulat(e2) + " menit",
+                bulat(e2) + " – " + bulat(e3) + " menit",
+                bulat(e3) + " – " + bulat(batas) + " menit",
+                "Lebih dari " + bulat(batas) + " menit"
         };
+        String[] arti = { "Sangat cepat", "Cepat", "Sedang", "Lama", "" };
         List<Map<String, Object>> h = new ArrayList<>();
         for (int i = 0; i < 5; i++) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("label",  label[i]);
+            m.put("sub",    arti[i]);
             m.put("struk",  isiEmber[i]);
             m.put("nilai",  isiEmber[i]);
             m.put("persen", k.nSemua == 0 ? 0d : isiEmber[i] * 100.0 / k.nSemua);
@@ -721,7 +736,7 @@ public class ScanTimeService {
         x.baris().selesai();
         x.baris().teks("Cara hitung", ExcelAliran.JUDUL).selesai();
         for (String catatan : new String[] {
-                "Lama = menit dari barang pertama dipindai sampai transaksi dibayar (scan_time_min_timee_order di Odoo).",
+                "Lama = menit dari scan produk sampai ke proses validate (scan_time_min_timee_order di Odoo).",
                 "Rata-rata = Total menit dihitung / Transaksi dihitung.",
                 "Struk lebih dari " + b + " menit tidak dihitung: transaksi dibuka lalu ditinggalkan, "
                         + "bukan pelanggan yang dilayani selama itu. Jumlahnya tetap dicatat di kolom C.",
@@ -813,6 +828,8 @@ public class ScanTimeService {
     private static String bulat(double v) {
         return v == Math.rint(v) ? String.valueOf((long) v) : String.valueOf(v);
     }
+
+    public static final int MIN_PER_JAM = 20;
 
     public static final List<String> NAMA_BULAN = List.of(
             "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",

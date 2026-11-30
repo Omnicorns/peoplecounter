@@ -78,12 +78,14 @@
 
     /* opsi.format  -- pengubah angka jadi teks, bawaannya rupiah
        opsi.sumbu   -- pengubah angka untuk label sumbu, bawaannya singkat
-       opsi.judul   -- label garis total, bawaannya "Total" */
+       opsi.judul   -- label garis total, bawaannya "Total"
+       opsi.tambahan -- function(i) -> teks tambahan di tooltip titik ke-i */
     function kolomTren(wadah, data, opsi) {
         opsi = opsi || {};
         var fmt   = opsi.format || rupiah;
         var fSumb = opsi.sumbu  || singkat;
         var judul = opsi.judul  || 'Total';
+        var tambahan = opsi.tambahan || function () { return ''; };
 
         wadah.innerHTML = '';
         if (!data || !data.label || !data.label.length) {
@@ -129,14 +131,14 @@
                 var r = el('rect', { x: x, y: yy, width: lebar,
                                      height: Math.max(tinggi - 2, 1),
                                      fill: sr.warna, rx: 3, opacity: 0.9 });
-                pasangTip(r, '<b>' + nama + '</b><br>' + sr.nama + '<br>' + fmt(v));
+                pasangTip(r, '<b>' + nama + '</b><br>' + sr.nama + '<br>' + fmt(v) + tambahan(i));
                 svg.appendChild(r);
                 bawah = yy;
             });
 
             titik.push({ x: L + band * i + band / 2,
                          y: A + ph - (total[i] / maks) * ph,
-                         nama: nama, nilai: total[i] });
+                         nama: nama, nilai: total[i], i: i });
 
             var lb = el('text', { x: L + band * i + band / 2, y: H - 16,
                                   'text-anchor': 'middle', class: 'sumbu' });
@@ -155,7 +157,7 @@
         titik.forEach(function (p) {
             var c = el('circle', { cx: p.x, cy: p.y, r: 4, fill: '#fff',
                                    stroke: '#2563EB', 'stroke-width': 2 });
-            pasangTip(c, '<b>' + p.nama + '</b><br>' + judul + ' ' + fmt(p.nilai));
+            pasangTip(c, '<b>' + p.nama + '</b><br>' + judul + ' ' + fmt(p.nilai) + tambahan(p.i));
             svg.appendChild(c);
         });
 
@@ -192,7 +194,8 @@
             var utama = opsi.format ? opsi.format(x) : singkat(x.nilai);
             var bawah = opsi.keterangan ? opsi.keterangan(x) : '';
             html += '<div class="bc-item" style="--tunda:' + (i * 35) + 'ms">'
-                  +   '<span class="bc-label" title="' + x.label + '">' + x.label + '</span>'
+                  +   '<span class="bc-label" title="' + x.label + (x.sub ? ' - ' + x.sub : '') + '">' + x.label
+                  +     (x.sub ? '<em>' + x.sub + '</em>' : '') + '</span>'
                   +   '<div class="bc-track"><div class="bc-bar" style="width:' + p + '%;background:'
                   +      warna + '" data-tip="' + (opsi.tip ? opsi.tip(x) : rupiah(x.nilai)) + '"></div></div>'
                   +   '<span class="bc-nilai">' + utama
