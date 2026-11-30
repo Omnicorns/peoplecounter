@@ -187,6 +187,9 @@
         if (akhir) akhir.textContent = m.terakhir || '-';
         var b = document.getElementById('scanBatas');
         if (b) b.textContent = G.desimal(m.batas, 0);
+        Array.prototype.forEach.call(document.querySelectorAll('.scan-batas'), function (el) {
+            el.textContent = G.desimal(m.batas, 0);
+        });
     }
 
     /* ---------------- gambar ---------------- */
@@ -223,11 +226,11 @@
         if (wSebar) {
             G.batang(wSebar, data.sebaran || [], {
                 warna: '#D4537E',
-                format:     function (x) { return G.angka(x.struk); },
-                keterangan: function (x) { return persen(x.persen); },
+                format:     function (x) { return G.angka(x.struk) + ' trx'; },
+                keterangan: function (x) { return persen(x.persen) + ' dari semua'; },
                 tip: function (x) {
-                    return '<b>' + aman(x.label) + '</b><br>' + G.angka(x.struk)
-                         + ' transaksi<br>' + persen(x.persen);
+                    return '<b>' + aman(x.label) + '</b>' + (x.sub ? ' &middot; ' + aman(x.sub) : '')
+                         + '<br>' + G.angka(x.struk) + ' transaksi<br>' + persen(x.persen) + ' dari semua transaksi';
                 }
             });
         }

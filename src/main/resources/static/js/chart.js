@@ -192,7 +192,8 @@
             var utama = opsi.format ? opsi.format(x) : singkat(x.nilai);
             var bawah = opsi.keterangan ? opsi.keterangan(x) : '';
             html += '<div class="bc-item" style="--tunda:' + (i * 35) + 'ms">'
-                  +   '<span class="bc-label" title="' + x.label + '">' + x.label + '</span>'
+                  +   '<span class="bc-label" title="' + x.label + (x.sub ? ' - ' + x.sub : '') + '">' + x.label
+                  +     (x.sub ? '<em>' + x.sub + '</em>' : '') + '</span>'
                   +   '<div class="bc-track"><div class="bc-bar" style="width:' + p + '%;background:'
                   +      warna + '" data-tip="' + (opsi.tip ? opsi.tip(x) : rupiah(x.nilai)) + '"></div></div>'
                   +   '<span class="bc-nilai">' + utama

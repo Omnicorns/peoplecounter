@@ -245,6 +245,9 @@ svg rect:hover, svg path:hover { opacity: .8; cursor: default; }
 .bar-chart { display: flex; flex-direction: column; gap: 9px; }
 .bc-item { display: grid; grid-template-columns: 146px 1fr 108px; align-items: center; gap: 12px; }
 .bc-label { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Sub-label opsional di bawah label batang (mis. arti rentang di Sebaran). */
+.bc-label em { display: block; font-style: normal; font-size: 10.5px; color: var(--teks-2);
+               white-space: normal; line-height: 1.25; }
 .bc-track { background: var(--bg); border-radius: 5px; height: 17px; overflow: hidden; }
 .bc-bar {
     height: 17px; border-radius: 5px; min-width: 2px;
@@ -520,3 +523,6 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 1
 .halaman-tombol .btn { min-width: 36px; padding: 6px 10px; font-size: 16px; line-height: 1; }
 .halaman-tombol .btn:disabled { opacity: .4; cursor: not-allowed; }
 .halaman-ke { font-size: 13px; color: var(--teks); min-width: 48px; text-align: center; }
+/* Label Sebaran lebih panjang dari label grafik lain: boleh turun baris
+   alih-alih terpotong, terutama di ponsel. */
+#chart-scan-sebaran .bc-label { white-space: normal; line-height: 1.3; }

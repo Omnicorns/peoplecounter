@@ -441,14 +441,24 @@ public class ScanTimeService {
         return h;
     }
 
+    /**
+     * Per 2 jam: 08.00–10.00, 10.00–12.00, dan seterusnya. Per jam terlalu
+     * rapat untuk dibaca dan jam-jam sepi dengan sedikit transaksi terlihat
+     * ekstrem; per 2 jam polanya lebih jelas.
+     *
+     * Rentang dengan kurang dari MIN_PER_JAM transaksi tidak ditampilkan: dua
+     * struk dini hari bisa menghasilkan batang terpanjang dan terbaca sebagai
+     * jam terburuk, padahal hanya kebetulan.
+     */
     public List<Map<String, Object>> perJam(Snapshot s, Filter f) {
-        Kumpul[] k = baru(24);
+        Kumpul[] k = baru(12);
         for (Baris b : s.baris()) {
-            if (f.cocok(b) && b.jam() >= 0 && b.jam() < 24) k[b.jam()].tambah(b);
+            if (f.cocok(b) && b.jam() >= 0 && b.jam() < 24) k[b.jam() / 2].tambah(b);
         }
         List<Map<String, Object>> h = new ArrayList<>();
-        for (int i = 0; i < 24; i++) {
-            if (k[i].nSemua > 0) h.add(k[i].sel(String.format("%02d:00", i)));
+        for (int i = 0; i < 12; i++) {
+            if (k[i].nSemua < MIN_PER_JAM) continue;
+            h.add(k[i].sel(String.format("%02d.00 – %02d.00", i * 2, i * 2 + 2)));
         }
         return h;
     }
@@ -477,17 +487,21 @@ public class ScanTimeService {
         for (Baris b : s.baris()) if (f.cocok(b)) k.tambah(b);
 
         long[] isiEmber = { k.b1, k.b2, k.b3, k.b4, k.janggal() };
+        /* Rentang dan artinya, supaya tidak perlu menebak apa maksud angkanya.
+           Rentang ikut scantime.ember dan scantime.batas. */
         String[] label = {
-                "< " + bulat(e1) + " mnt",
-                bulat(e1) + "–" + bulat(e2) + " mnt",
-                bulat(e2) + "–" + bulat(e3) + " mnt",
-                bulat(e3) + "–" + bulat(batas) + " mnt",
-                "> " + bulat(batas) + " mnt"
+                "Di bawah " + bulat(e1) + " menit",
+                bulat(e1) + " – " + bulat(e2) + " menit",
+                bulat(e2) + " – " + bulat(e3) + " menit",
+                bulat(e3) + " – " + bulat(batas) + " menit",
+                "Lebih dari " + bulat(batas) + " menit"
         };
+        String[] arti = { "Sangat cepat", "Cepat", "Sedang", "Lama", "Tidak wajar, tak dihitung" };
         List<Map<String, Object>> h = new ArrayList<>();
         for (int i = 0; i < 5; i++) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("label",  label[i]);
+            m.put("sub",    arti[i]);
             m.put("struk",  isiEmber[i]);
             m.put("nilai",  isiEmber[i]);
             m.put("persen", k.nSemua == 0 ? 0d : isiEmber[i] * 100.0 / k.nSemua);
@@ -813,6 +827,8 @@ public class ScanTimeService {
     private static String bulat(double v) {
         return v == Math.rint(v) ? String.valueOf((long) v) : String.valueOf(v);
     }
+
+    public static final int MIN_PER_JAM = 20;
 
     public static final List<String> NAMA_BULAN = List.of(
             "Jan", "Feb", "Mar", "Apr", "Mei", "Jun",
