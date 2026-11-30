@@ -200,11 +200,32 @@
         G.batang(el, isi || [], {
             warna: warna,
             format:     function (x) { return durasi(x.nilai); },
-            keterangan: function (x) { return G.angka(x.struk) + ' trx'; },
+            keterangan: function (x) { return G.angka(x.struk) + ' transaksi'; },
             tip: function (x) {
-                return '<b>' + aman(x.label) + '</b><br>' + durasi(x.nilai)
+                return '<b>' + aman(x.label) + '</b>' + (x.sub ? ' &middot; ' + aman(x.sub) : '')
+                     + '<br>rata-rata ' + durasi(x.nilai)
                      + '<br>' + G.angka(x.struk) + ' transaksi';
             }
+        });
+    }
+
+    /* Per Jam: tandai jam paling ramai dan jam paling lama, supaya dua hal
+       yang biasanya dicari langsung terlihat tanpa membandingkan batang. */
+    function tandaiJam(daftar) {
+        if (!daftar || !daftar.length) return daftar;
+        var ramai = daftar[0], lama = daftar[0];
+        daftar.forEach(function (x) {
+            if (x.struk > ramai.struk) ramai = x;
+            if (x.nilai > lama.nilai)  lama  = x;
+        });
+        return daftar.map(function (x) {
+            var t = [];
+            if (x === ramai) t.push('paling ramai');
+            if (x === lama)  t.push('pelayanan paling lama');
+            var y = {};
+            for (var k in x) y[k] = x[k];
+            if (t.length) y.sub = t.join(' · ');
+            return y;
         });
     }
 
@@ -236,7 +257,7 @@
         }
 
         batangDurasi('chart-scan-hari', data.hari, '#7F77DD');
-        batangDurasi('chart-scan-jam',  data.jam,  '#1D9E75');
+        batangDurasi('chart-scan-jam',  tandaiJam(data.jam), '#1D9E75');
 
         var wBulan = document.getElementById('chart-scan-bulan');
         if (wBulan) {

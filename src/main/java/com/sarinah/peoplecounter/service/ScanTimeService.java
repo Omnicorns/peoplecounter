@@ -442,23 +442,21 @@ public class ScanTimeService {
     }
 
     /**
-     * Per 2 jam: 08.00–10.00, 10.00–12.00, dan seterusnya. Per jam terlalu
-     * rapat untuk dibaca dan jam-jam sepi dengan sedikit transaksi terlihat
-     * ekstrem; per 2 jam polanya lebih jelas.
+     * Per jam transaksi (WIB): 10.00 – 11.00, 11.00 – 12.00, dan seterusnya.
      *
-     * Rentang dengan kurang dari MIN_PER_JAM transaksi tidak ditampilkan: dua
+     * Jam dengan kurang dari MIN_PER_JAM transaksi tidak ditampilkan: dua
      * struk dini hari bisa menghasilkan batang terpanjang dan terbaca sebagai
      * jam terburuk, padahal hanya kebetulan.
      */
     public List<Map<String, Object>> perJam(Snapshot s, Filter f) {
-        Kumpul[] k = baru(12);
+        Kumpul[] k = baru(24);
         for (Baris b : s.baris()) {
-            if (f.cocok(b) && b.jam() >= 0 && b.jam() < 24) k[b.jam() / 2].tambah(b);
+            if (f.cocok(b) && b.jam() >= 0 && b.jam() < 24) k[b.jam()].tambah(b);
         }
         List<Map<String, Object>> h = new ArrayList<>();
-        for (int i = 0; i < 12; i++) {
+        for (int i = 0; i < 24; i++) {
             if (k[i].nSemua < MIN_PER_JAM) continue;
-            h.add(k[i].sel(String.format("%02d.00 – %02d.00", i * 2, i * 2 + 2)));
+            h.add(k[i].sel(String.format("%02d.00 – %02d.00", i, i + 1)));
         }
         return h;
     }
