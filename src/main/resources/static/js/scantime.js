@@ -209,9 +209,10 @@
         });
     }
 
-    /* Per Jam: tandai jam paling ramai dan jam paling lama, supaya dua hal
-       yang biasanya dicari langsung terlihat tanpa membandingkan batang. */
-    function tandaiJam(daftar) {
+    /* Per Jam dan Per Hari: tandai yang paling ramai dan yang pelayanannya
+       paling lama, supaya dua hal yang biasanya dicari langsung terlihat
+       tanpa membandingkan batang. */
+    function tandai(daftar) {
         if (!daftar || !daftar.length) return daftar;
         var ramai = daftar[0], lama = daftar[0];
         daftar.forEach(function (x) {
@@ -256,16 +257,21 @@
             });
         }
 
-        batangDurasi('chart-scan-hari', data.hari, '#7F77DD');
-        batangDurasi('chart-scan-jam',  tandaiJam(data.jam), '#1D9E75');
+        batangDurasi('chart-scan-hari', tandai(data.hari), '#7F77DD');
+        batangDurasi('chart-scan-jam',  tandai(data.jam),  '#1D9E75');
 
         var wBulan = document.getElementById('chart-scan-bulan');
         if (wBulan) {
-            G.kolomTren(wBulan, data.bulan || { label: [], total: [], seri: [] }, {
+            var bln = data.bulan || { label: [], total: [], seri: [] };
+            G.kolomTren(wBulan, bln, {
                 format: durasi,
-                sumbu:  function (x) { return G.desimal(x, 1); },
-                judul:  'Rata-rata'
+                sumbu:  function (x) { return G.desimal(x, 1) + ' mnt'; },
+                judul:  'Rata-rata',
+                tambahan: function (i) {
+                    return bln.struk && bln.struk[i] != null ? '<br>' + G.angka(bln.struk[i]) + ' transaksi' : '';
+                }
             });
+            ringkasBulan(bln);
         }
 
         tabelPos();
@@ -274,6 +280,27 @@
     /* Per POS dipecah per halaman: satu lokasi bisa punya puluhan mesin. */
     var PER_HALAMAN = 10;
     var halamanPos = 1;
+
+    /* Satu baris ringkas di bawah judul Per Bulan: bulan tercepat dan terlama.
+       Bulan dengan kurang dari 20 transaksi tidak ikut dibandingkan -- tiga
+       struk saja bisa menjadikannya "terlama", seperti aturan di Per Jam. */
+    var MIN_BULAN = 20;
+    function ringkasBulan(bln) {
+        var el = document.getElementById('ringkasBulan');
+        if (!el) return;
+        var calon = [];
+        (bln.label || []).forEach(function (x, i) {
+            if (!bln.struk || bln.struk[i] >= MIN_BULAN) calon.push(i);
+        });
+        if (calon.length < 2) { el.textContent = ''; return; }
+        var cepat = calon[0], lama = calon[0];
+        calon.forEach(function (i) {
+            if (bln.total[i] < bln.total[cepat]) cepat = i;
+            if (bln.total[i] > bln.total[lama])  lama  = i;
+        });
+        el.innerHTML = 'Tercepat <strong>' + aman(bln.label[cepat]) + '</strong> (' + durasi(bln.total[cepat]) + ')'
+                     + ' &middot; terlama <strong>' + aman(bln.label[lama]) + '</strong> (' + durasi(bln.total[lama]) + ')';
+    }
 
     function tabelPos() {
         var t = document.getElementById('tabelScanPos');
@@ -293,9 +320,15 @@
         var potong = baris.slice(dari, dari + PER_HALAMAN);
 
         var batas = G.desimal(data.meta.batas, 0);
-        var h = '<thead><tr><th>POS</th><th>Lantai</th><th class="ka">Transaksi</th><th class="ka">Rata-rata</th>'
-              + '<th class="ka">Tercepat</th><th class="ka">Terlama</th>'
-              + '<th class="ka">&gt; ' + batas + ' mnt</th></tr></thead><tbody>';
+        var h = '<thead><tr>'
+              + '<th title="Nama mesin kasir di Odoo">POS</th>'
+              + '<th title="Dibaca dari nama POS; - kalau nama POS tidak memuat kode lantai">Lantai</th>'
+              + '<th class="ka" title="Jumlah struk di POS ini">Transaksi</th>'
+              + '<th class="ka" title="Rata-rata lama pelayanan per transaksi, tanpa struk di atas ' + batas + ' menit">Rata-rata</th>'
+              + '<th class="ka" title="Transaksi paling cepat di POS ini">Tercepat</th>'
+              + '<th class="ka" title="Transaksi paling lama di POS ini, termasuk struk tidak wajar">Terlama</th>'
+              + '<th class="ka" title="Struk tidak wajar: tidak dihitung dalam rata-rata">&gt; ' + batas + ' mnt</th>'
+              + '</tr></thead><tbody>';
         potong.forEach(function (x) {
             h += '<tr><td>' + aman(x.label) + '</td><td>' + aman(x.lantai || '-') + '</td>'
                + '<td class="ka num">' + G.angka(x.struk) + '</td>'

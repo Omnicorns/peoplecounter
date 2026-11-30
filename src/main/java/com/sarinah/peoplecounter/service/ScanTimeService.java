@@ -424,10 +424,12 @@ public class ScanTimeService {
         }
         List<String> label = new ArrayList<>();
         List<Double> nilai = new ArrayList<>();
+        List<Long>   cacah = new ArrayList<>();
         for (int m = 1; m <= 12; m++) {
             if (k[m].nSemua == 0) continue;
             label.add(NAMA_BULAN.get(m - 1));
             nilai.add(k[m].rata());
+            cacah.add(k[m].nSemua);
         }
         Map<String, Object> seri = new LinkedHashMap<>();
         seri.put("nama",  "Rata-rata");
@@ -438,6 +440,7 @@ public class ScanTimeService {
         h.put("label", label);
         h.put("total", nilai);
         h.put("seri",  List.of(seri));
+        h.put("struk", cacah);
         return h;
     }
 
@@ -733,7 +736,7 @@ public class ScanTimeService {
         x.baris().selesai();
         x.baris().teks("Cara hitung", ExcelAliran.JUDUL).selesai();
         for (String catatan : new String[] {
-                "Lama = menit dari barang pertama dipindai sampai transaksi dibayar (scan_time_min_timee_order di Odoo).",
+                "Lama = menit dari scan produk sampai ke proses validate (scan_time_min_timee_order di Odoo).",
                 "Rata-rata = Total menit dihitung / Transaksi dihitung.",
                 "Struk lebih dari " + b + " menit tidak dihitung: transaksi dibuka lalu ditinggalkan, "
                         + "bukan pelanggan yang dilayani selama itu. Jumlahnya tetap dicatat di kolom C.",

@@ -271,8 +271,7 @@
                 <div class="panel-head">
                     <div>
                         <h2>Pelayanan Kasir</h2>
-                        <p class="ket">Menit per transaksi, dari scan pertama sampai bayar.
-                            Struk &gt; <span id="scanBatas">30</span> menit tidak masuk rata-rata.
+                        <p class="ket">Perhitungan dimulai dari scan produk sampai ke proses validate.
                             Transaksi terakhir <strong id="scanTerakhir">&mdash;</strong>,
                             diambil <span id="scanWaktu">&mdash;</span>.</p>
                     </div>
@@ -317,7 +316,7 @@
             <div class="grid-2">
                 <section class="panel">
                     <h2>Banyaknya transaksi menurut lama pelayanan</h2>
-
+                    <div id="chart-scan-sebaran" class="bar-chart"></div>
                 </section>
                 <section class="panel">
                     <h2>Rata-rata lama pelayanan menurut hari</h2>
@@ -326,12 +325,13 @@
             </div>
 
             <section class="panel panel-tren">
-                <h2>Per Bulan</h2>
+                <h2>Rata-rata lama pelayanan tiap bulan</h2>
+                <p class="ket" id="ringkasBulan"></p>
                 <div id="chart-scan-bulan" class="wadah-chart"></div>
             </section>
 
             <section class="panel">
-                <h2>Rata-rata lama pelayanan tiap bulan</h2>
+                <h2>Rata-rata lama pelayanan menurut jam</h2>
                 <div id="chart-scan-jam" class="bar-chart"></div>
             </section>
 
