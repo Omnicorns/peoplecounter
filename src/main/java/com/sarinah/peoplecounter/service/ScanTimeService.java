@@ -497,7 +497,7 @@ public class ScanTimeService {
                 bulat(e3) + " – " + bulat(batas) + " menit",
                 "Lebih dari " + bulat(batas) + " menit"
         };
-        String[] arti = { "Sangat cepat", "Cepat", "Sedang", "Lama", "Tidak wajar, tak dihitung" };
+        String[] arti = { "Sangat cepat", "Cepat", "Sedang", "Lama", "" };
         List<Map<String, Object>> h = new ArrayList<>();
         for (int i = 0; i < 5; i++) {
             Map<String, Object> m = new LinkedHashMap<>();
