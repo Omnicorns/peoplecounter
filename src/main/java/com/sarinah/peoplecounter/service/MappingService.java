@@ -23,7 +23,7 @@ public class MappingService {
     public MappingService(@Qualifier("jdbcSqlServer") NamedParameterJdbcTemplate jdbc,
                           @Qualifier("jdbcOsTicket") ObjectProvider<NamedParameterJdbcTemplate> jdbcOsTicket,
                           @Value("${mapping.db.legal:legal_siap}") String dbLegal,
-                          @Value("${mapping.legal.prefix:ost_}") String prefixLegal) {
+                          @Value("${mapping.legal.prefix:legal_}") String prefixLegal) {
         if (!dbLegal.matches("\\w+") || !prefixLegal.matches("\\w*"))
             throw new IllegalArgumentException("mapping.db.legal / mapping.legal.prefix tidak valid");
         this.jdbc = jdbc;
