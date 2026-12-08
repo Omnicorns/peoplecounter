@@ -247,7 +247,7 @@ public final class MappingKatalog {
                    MAX(CASE WHEN f.label LIKE 'Jaminan Uang Muka%' THEN v.value END) AS jaminan_uang_muka,
                    MAX(CASE WHEN f.label LIKE 'Syarat dan Ketentuan%' THEN v.value END) AS syarat_khusus
             FROM #L#ticket t
-            JOIN #L#ticket_status s ON s.id = t.status_id
+            LEFT JOIN #L#ticket_status s ON s.id = t.status_id
             LEFT JOIN #L#help_topic ht ON ht.topic_id = t.topic_id
             LEFT JOIN #L#user u ON u.id = t.user_id
             LEFT JOIN #L#organization o ON o.id = u.org_id
