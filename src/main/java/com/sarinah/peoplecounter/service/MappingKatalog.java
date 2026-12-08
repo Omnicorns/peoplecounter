@@ -260,5 +260,38 @@ public final class MappingKatalog {
             GROUP BY t.ticket_id, t.number, fm.title, ht.topic, s.name, o.name, t.created""");
     }
 
+    static {
+        // ---------------- ERP Sales (sale_order, langsung ke Odoo) ----------------
+        List<String> sl = List.of("ERP Sarinah - Sales");
+        d("penjualan-order", sl, "Order Penjualan (Sales Order)", "0204,0205,0209,0210", OQ, true, "tgl_order_wib, no_order", """
+            SELECT * FROM OPENQUERY(ODOO, '
+            SELECT so.name AS no_order, so.date_order + interval ''7 hour'' AS tgl_order_wib,
+                   p.name AS pelanggan, so.client_order_ref AS ref_pelanggan, so.state AS status,
+                   so.invoice_status AS status_tagih,
+                   so.amount_untaxed::numeric(18,2) AS nilai_sebelum_pajak,
+                   so.amount_tax::numeric(18,2) AS pajak, so.amount_total::numeric(18,2) AS nilai_total
+            FROM sale_order so LEFT JOIN res_partner p ON p.id = so.partner_id
+            WHERE so.state IN (''sale'', ''done'')
+              AND so.date_order >= timestamp ''#DARI#'' - interval ''7 hour''
+              AND so.date_order <  timestamp ''#SAMPAI#'' - interval ''7 hour''')""");
+
+        d("penjualan-detail", sl, "Detail Barang / Jasa Terjual (Sales Order)", "0206,0207,0208,0209", OQ, true, "tgl_order_wib, no_order, id_baris", """
+            SELECT * FROM OPENQUERY(ODOO, '
+            SELECT l.id AS id_baris, so.name AS no_order, so.date_order + interval ''7 hour'' AS tgl_order_wib,
+                   pp.default_code AS sku, pt.name AS produk_layanan, pt.type AS jenis_produk,
+                   c.complete_name AS kategori,
+                   l.product_uom_qty::numeric(18,2) AS kuantitas, l.price_unit::numeric(18,2) AS harga_satuan,
+                   l.discount::numeric(18,2) AS diskon_persen, l.price_subtotal::numeric(18,2) AS nilai_sebelum_pajak,
+                   l.price_total::numeric(18,2) AS nilai_total
+            FROM sale_order_line l
+            JOIN sale_order so ON so.id = l.order_id
+            LEFT JOIN product_product pp ON pp.id = l.product_id
+            LEFT JOIN product_template pt ON pt.id = pp.product_tmpl_id
+            LEFT JOIN product_category c ON c.id = pt.categ_id
+            WHERE so.state IN (''sale'', ''done'') AND l.display_type IS NULL
+              AND so.date_order >= timestamp ''#DARI#'' - interval ''7 hour''
+              AND so.date_order <  timestamp ''#SAMPAI#'' - interval ''7 hour''')""");
+    }
+
     private MappingKatalog() {}
 }
