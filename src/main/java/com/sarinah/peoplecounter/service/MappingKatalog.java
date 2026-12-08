@@ -233,9 +233,9 @@ public final class MappingKatalog {
 
     static {
         // ---------------- 4. Legal (osTicket, database legal_siap) ----------------
-        d("legal-kontrak", List.of(LEGAL), "Kontrak / Dokumen Legal (Form Layanan)",
+        d("legal-kontrak", List.of(LEGAL), "Kontrak / Dokumen Legal",
           "0139,0140,0141,0142,0211,0212,0213,0216,0217", OT, true, "tgl_dibuat DESC, no_dokumen", """
-            SELECT t.number AS no_dokumen, ht.topic AS jenis_layanan, s.name AS status,
+            SELECT t.number AS no_dokumen, fm.title AS jenis_form, ht.topic AS jenis_layanan, s.name AS status,
                    o.name AS mitra, t.created AS tgl_dibuat,
                    MAX(CASE WHEN f.label LIKE 'Perihal%' THEN v.value END) AS perihal_kontrak,
                    MAX(CASE WHEN f.label LIKE 'Nama Penandatangan%' THEN v.value END) AS penandatangan_partner,
@@ -247,16 +247,50 @@ public final class MappingKatalog {
                    MAX(CASE WHEN f.label LIKE 'Jaminan Uang Muka%' THEN v.value END) AS jaminan_uang_muka,
                    MAX(CASE WHEN f.label LIKE 'Syarat dan Ketentuan%' THEN v.value END) AS syarat_khusus
             FROM #L#ticket t
-            JOIN #L#ticket_status s ON s.id = t.status_id
+            LEFT JOIN #L#ticket_status s ON s.id = t.status_id
             LEFT JOIN #L#help_topic ht ON ht.topic_id = t.topic_id
             LEFT JOIN #L#user u ON u.id = t.user_id
             LEFT JOIN #L#organization o ON o.id = u.org_id
             JOIN #L#form_entry e ON e.object_id = t.ticket_id AND e.object_type = 'T'
-            JOIN #L#form fm ON fm.id = e.form_id AND fm.title = 'Form Layanan'
+            JOIN #L#form fm ON fm.id = e.form_id
+                 AND (fm.title IN ('Form Layanan', 'Surat Perintah Kerja') OR fm.title LIKE 'Perjanjian Pengadaan%')
             JOIN #L#form_entry_values v ON v.entry_id = e.id
             JOIN #L#form_field f ON f.id = v.field_id
             WHERE t.created >= :dari AND t.created < :sampai
-            GROUP BY t.ticket_id, t.number, ht.topic, s.name, o.name, t.created""");
+            GROUP BY t.ticket_id, t.number, fm.title, ht.topic, s.name, o.name, t.created""");
+    }
+
+    static {
+        // ---------------- ERP Sales (sale_order, langsung ke Odoo) ----------------
+        List<String> sl = List.of("ERP Sarinah - Sales");
+        d("penjualan-order", sl, "Order Penjualan (Sales Order)", "0204,0205,0209,0210", OQ, true, "tgl_order_wib, no_order", """
+            SELECT * FROM OPENQUERY(ODOO, '
+            SELECT so.name AS no_order, so.date_order + interval ''7 hour'' AS tgl_order_wib,
+                   p.name AS pelanggan, so.client_order_ref AS ref_pelanggan, so.state AS status,
+                   so.invoice_status AS status_tagih,
+                   so.amount_untaxed::numeric(18,2) AS nilai_sebelum_pajak,
+                   so.amount_tax::numeric(18,2) AS pajak, so.amount_total::numeric(18,2) AS nilai_total
+            FROM sale_order so LEFT JOIN res_partner p ON p.id = so.partner_id
+            WHERE so.state IN (''sale'', ''done'')
+              AND so.date_order >= timestamp ''#DARI#'' - interval ''7 hour''
+              AND so.date_order <  timestamp ''#SAMPAI#'' - interval ''7 hour''')""");
+
+        d("penjualan-detail", sl, "Detail Barang / Jasa Terjual (Sales Order)", "0206,0207,0208,0209", OQ, true, "tgl_order_wib, no_order, id_baris", """
+            SELECT * FROM OPENQUERY(ODOO, '
+            SELECT l.id AS id_baris, so.name AS no_order, so.date_order + interval ''7 hour'' AS tgl_order_wib,
+                   pp.default_code AS sku, pt.name AS produk_layanan, pt.type AS jenis_produk,
+                   c.complete_name AS kategori,
+                   l.product_uom_qty::numeric(18,2) AS kuantitas, l.price_unit::numeric(18,2) AS harga_satuan,
+                   l.discount::numeric(18,2) AS diskon_persen, l.price_subtotal::numeric(18,2) AS nilai_sebelum_pajak,
+                   l.price_total::numeric(18,2) AS nilai_total
+            FROM sale_order_line l
+            JOIN sale_order so ON so.id = l.order_id
+            LEFT JOIN product_product pp ON pp.id = l.product_id
+            LEFT JOIN product_template pt ON pt.id = pp.product_tmpl_id
+            LEFT JOIN product_category c ON c.id = pt.categ_id
+            WHERE so.state IN (''sale'', ''done'') AND l.display_type IS NULL
+              AND so.date_order >= timestamp ''#DARI#'' - interval ''7 hour''
+              AND so.date_order <  timestamp ''#SAMPAI#'' - interval ''7 hour''')""");
     }
 
     private MappingKatalog() {}
