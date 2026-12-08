@@ -233,9 +233,9 @@ public final class MappingKatalog {
 
     static {
         // ---------------- 4. Legal (osTicket, database legal_siap) ----------------
-        d("legal-kontrak", List.of(LEGAL), "Kontrak / Dokumen Legal (Form Layanan)",
+        d("legal-kontrak", List.of(LEGAL), "Kontrak / Dokumen Legal",
           "0139,0140,0141,0142,0211,0212,0213,0216,0217", OT, true, "tgl_dibuat DESC, no_dokumen", """
-            SELECT t.number AS no_dokumen, ht.topic AS jenis_layanan, s.name AS status,
+            SELECT t.number AS no_dokumen, fm.title AS jenis_form, ht.topic AS jenis_layanan, s.name AS status,
                    o.name AS mitra, t.created AS tgl_dibuat,
                    MAX(CASE WHEN f.label LIKE 'Perihal%' THEN v.value END) AS perihal_kontrak,
                    MAX(CASE WHEN f.label LIKE 'Nama Penandatangan%' THEN v.value END) AS penandatangan_partner,
@@ -252,11 +252,12 @@ public final class MappingKatalog {
             LEFT JOIN #L#user u ON u.id = t.user_id
             LEFT JOIN #L#organization o ON o.id = u.org_id
             JOIN #L#form_entry e ON e.object_id = t.ticket_id AND e.object_type = 'T'
-            JOIN #L#form fm ON fm.id = e.form_id AND fm.title = 'Form Layanan'
+            JOIN #L#form fm ON fm.id = e.form_id
+                 AND (fm.title IN ('Form Layanan', 'Surat Perintah Kerja') OR fm.title LIKE 'Perjanjian Pengadaan%')
             JOIN #L#form_entry_values v ON v.entry_id = e.id
             JOIN #L#form_field f ON f.id = v.field_id
             WHERE t.created >= :dari AND t.created < :sampai
-            GROUP BY t.ticket_id, t.number, ht.topic, s.name, o.name, t.created""");
+            GROUP BY t.ticket_id, t.number, fm.title, ht.topic, s.name, o.name, t.created""");
     }
 
     private MappingKatalog() {}
