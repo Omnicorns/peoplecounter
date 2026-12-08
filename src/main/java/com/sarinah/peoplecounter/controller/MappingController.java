@@ -89,6 +89,8 @@ public class MappingController {
             body.put("adaBerikutnya", rows.size() == size);
             body.put("data", rows);
             return ResponseEntity.ok(body);
+        } catch (IllegalStateException e) {
+            return salah(503, e.getMessage());
         } catch (DataAccessException e) {
             log.error("api-mapping kode={} gagal: {}", kode, e.getMostSpecificCause().getMessage());
             return salah(502, "Gagal membaca data sumber: " + e.getMostSpecificCause().getMessage());

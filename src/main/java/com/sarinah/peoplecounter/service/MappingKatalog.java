@@ -18,8 +18,11 @@ public final class MappingKatalog {
     public static final String ODOO = "ERP Odoo – Hedging Management";
     public static final String POS = "POS Web";
     public static final String TENANT = "Tenant Sales Omzet Service";
+    public static final String LEGAL = "Legal Contract Management System";
     static final String SQ = "SARINAH_ODOO";
     static final String OQ = "Odoo langsung (OPENQUERY)";
+    /** Sumber MySQL osTicket. Token #L# = mapping.db.legal + "." + mapping.legal.prefix */
+    public static final String OT = "osTicket legal (MySQL)";
 
     public record Data(String kode, List<String> aplikasi, String judul, List<String> idData,
                        String sumber, boolean periode, String urut, String sql) {}
@@ -226,6 +229,34 @@ public final class MappingKatalog {
         // Kolom srn_tenant_sales belum diketahui: sementara ambil 500 data terbaru apa adanya.
         d("omzet-tenant", t, "Omzet Tenant (sementara, kolom belum dipetakan)", "0229", OQ, false, "id DESC", """
             SELECT * FROM OPENQUERY(ODOO, 'SELECT * FROM srn_tenant_sales ORDER BY id DESC LIMIT 500')""");
+    }
+
+    static {
+        // ---------------- 4. Legal (osTicket, database legal_siap) ----------------
+        d("legal-kontrak", List.of(LEGAL), "Kontrak / Dokumen Legal (Form Layanan)",
+          "0139,0140,0141,0142,0211,0212,0213,0216,0217", OT, true, "tgl_dibuat DESC, no_dokumen", """
+            SELECT t.number AS no_dokumen, ht.topic AS jenis_layanan, s.name AS status,
+                   o.name AS mitra, t.created AS tgl_dibuat,
+                   MAX(CASE WHEN f.label LIKE 'Perihal%' THEN v.value END) AS perihal_kontrak,
+                   MAX(CASE WHEN f.label LIKE 'Nama Penandatangan%' THEN v.value END) AS penandatangan_partner,
+                   MAX(CASE WHEN f.label LIKE 'Jabatan Penandatangan%' THEN v.value END) AS jabatan_partner,
+                   MAX(CASE WHEN f.label LIKE 'Durasi%' THEN v.value END) AS durasi,
+                   MAX(CASE WHEN f.label LIKE 'Tanggal Mulai%' THEN v.value END) AS tgl_mulai,
+                   MAX(CASE WHEN f.label LIKE 'Tanggal Berakhir%' THEN v.value END) AS tgl_berakhir,
+                   MAX(CASE WHEN f.label LIKE 'Jaminan Pelaksanaan%' THEN v.value END) AS jaminan_pelaksanaan,
+                   MAX(CASE WHEN f.label LIKE 'Jaminan Uang Muka%' THEN v.value END) AS jaminan_uang_muka,
+                   MAX(CASE WHEN f.label LIKE 'Syarat dan Ketentuan%' THEN v.value END) AS syarat_khusus
+            FROM #L#ticket t
+            JOIN #L#ticket_status s ON s.id = t.status_id
+            LEFT JOIN #L#help_topic ht ON ht.topic_id = t.topic_id
+            LEFT JOIN #L#user u ON u.id = t.user_id
+            LEFT JOIN #L#organization o ON o.id = u.org_id
+            JOIN #L#form_entry e ON e.object_id = t.ticket_id AND e.object_type = 'T'
+            JOIN #L#form fm ON fm.id = e.form_id AND fm.title = 'Form Layanan'
+            JOIN #L#form_entry_values v ON v.entry_id = e.id
+            JOIN #L#form_field f ON f.id = v.field_id
+            WHERE t.created >= :dari AND t.created < :sampai
+            GROUP BY t.ticket_id, t.number, ht.topic, s.name, o.name, t.created""");
     }
 
     private MappingKatalog() {}

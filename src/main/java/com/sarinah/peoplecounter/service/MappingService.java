@@ -1,6 +1,8 @@
 package com.sarinah.peoplecounter.service;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -15,9 +17,18 @@ import java.util.Map;
 public class MappingService {
 
     private final NamedParameterJdbcTemplate jdbc;
+    private final ObjectProvider<NamedParameterJdbcTemplate> jdbcOsTicket;
+    private final String legal;
 
-    public MappingService(@Qualifier("jdbcSqlServer") NamedParameterJdbcTemplate jdbc) {
+    public MappingService(@Qualifier("jdbcSqlServer") NamedParameterJdbcTemplate jdbc,
+                          @Qualifier("jdbcOsTicket") ObjectProvider<NamedParameterJdbcTemplate> jdbcOsTicket,
+                          @Value("${mapping.db.legal:legal_siap}") String dbLegal,
+                          @Value("${mapping.legal.prefix:ost_}") String prefixLegal) {
+        if (!dbLegal.matches("\\w+") || !prefixLegal.matches("\\w*"))
+            throw new IllegalArgumentException("mapping.db.legal / mapping.legal.prefix tidak valid");
         this.jdbc = jdbc;
+        this.jdbcOsTicket = jdbcOsTicket;
+        this.legal = dbLegal + "." + prefixLegal;
     }
 
     /** sampai = inklusif dari sisi pemanggil; di SQL dipakai eksklusif (sampai + 1 hari). */
@@ -26,9 +37,13 @@ public class MappingService {
         LocalDate akhir = sampai == null ? null : sampai.plusDays(1);
         String sql = d.sql()
                 .replace("#DARI#", dari == null ? "" : dari.toString())
-                .replace("#SAMPAI#", akhir == null ? "" : akhir.toString());
+                .replace("#SAMPAI#", akhir == null ? "" : akhir.toString())
+                .replace("#L#", legal);
+        boolean mysql = MappingKatalog.OT.equals(d.sumber());
+        NamedParameterJdbcTemplate db = mysql ? jdbcOsTicket.getIfAvailable() : jdbc;
+        if (db == null) throw new IllegalStateException("Koneksi osTicket belum aktif (osticket.datasource.enabled)");
         String full = "SELECT * FROM (" + sql + ") x ORDER BY " + d.urut()
-                + " OFFSET :off ROWS FETCH NEXT :size ROWS ONLY";
+                + (mysql ? " LIMIT :size OFFSET :off" : " OFFSET :off ROWS FETCH NEXT :size ROWS ONLY");
 
         MapSqlParameterSource p = new MapSqlParameterSource()
                 .addValue("off", page * size)
@@ -39,6 +54,6 @@ public class MappingService {
              .addValue("dariUtc", Timestamp.valueOf(dari.atStartOfDay().minusHours(7)))
              .addValue("sampaiUtc", Timestamp.valueOf(akhir.atStartOfDay().minusHours(7)));
         }
-        return jdbc.queryForList(full, p);
+        return db.queryForList(full, p);
     }
 }
