@@ -181,4 +181,37 @@ public class KonfigurasiDatabase {
     public NamedParameterJdbcTemplate jdbcOsTicket(@Qualifier("dsOsTicket") DataSource ds) {
         return new NamedParameterJdbcTemplate(ds);
     }
+
+    /* =====================================================================
+       SIGMA (PostgreSQL, catatan listrik / air / efluen) - hanya dibaca API /api/mapping.
+       Dibuat kalau sigma.datasource.enabled=true. User cukup punya GRANT SELECT.
+       ===================================================================== */
+
+    @Bean
+    @ConfigurationProperties("sigma.datasource")
+    public DataSourceProperties propSigma() {
+        return new DataSourceProperties();
+    }
+
+    @Bean(name = "dsSigma")
+    @ConditionalOnProperty(name = "sigma.datasource.enabled", havingValue = "true")
+    public DataSource dsSigma(@Qualifier("propSigma") DataSourceProperties prop) {
+        HikariDataSource ds = prop.initializeDataSourceBuilder()
+                .type(HikariDataSource.class)
+                .build();
+        ds.setPoolName("sigma");
+        ds.setMaximumPoolSize(2);
+        ds.setMinimumIdle(0);
+        ds.setIdleTimeout(600_000);
+        ds.setMaxLifetime(1_800_000);
+        ds.setReadOnly(true);
+        log.info("Koneksi PostgreSQL SIGMA: {}", prop.getUrl());
+        return ds;
+    }
+
+    @Bean(name = "jdbcSigma")
+    @ConditionalOnProperty(name = "sigma.datasource.enabled", havingValue = "true")
+    public NamedParameterJdbcTemplate jdbcSigma(@Qualifier("dsSigma") DataSource ds) {
+        return new NamedParameterJdbcTemplate(ds);
+    }
 }

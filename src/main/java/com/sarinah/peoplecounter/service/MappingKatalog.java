@@ -23,6 +23,7 @@ public final class MappingKatalog {
     static final String OQ = "Odoo langsung (OPENQUERY)";
     /** Sumber MySQL osTicket. Token #L# = mapping.db.legal + "." + mapping.legal.prefix */
     public static final String OT = "osTicket legal (MySQL)";
+    public static final String SG = "SIGMA (PostgreSQL)";
 
     public record Data(String kode, List<String> aplikasi, String judul, List<String> idData,
                        String sumber, boolean periode, String urut, String sql) {}
@@ -31,7 +32,7 @@ public final class MappingKatalog {
 
     private static void d(String kode, List<String> app, String judul, String ids,
                           String sumber, boolean periode, String urut, String sql) {
-        List<String> id = java.util.Arrays.stream(ids.split(","))
+        List<String> id = ids.isBlank() ? List.of() : java.util.Arrays.stream(ids.split(","))
                 .map(s -> "SRNH-RIN-" + s.trim()).toList();
         SEMUA.put(kode, new Data(kode, app, judul, id, sumber, periode, urut, sql));
     }
@@ -291,6 +292,40 @@ public final class MappingKatalog {
             WHERE so.state IN (''sale'', ''done'') AND l.display_type IS NULL
               AND so.date_order >= timestamp ''#DARI#'' - interval ''7 hour''
               AND so.date_order <  timestamp ''#SAMPAI#'' - interval ''7 hour''')""");
+    }
+
+    static {
+        // ---------------- SIGMA (PostgreSQL): listrik, air, efluen ----------------
+        List<String> sg = List.of("SIGMA");
+        d("sigma-listrik", sg, "Catatan Meter Listrik", "", SG, true, "tgl_catat, kode_catat", """
+            SELECT r.id, r.record_code AS kode_catat, r.location_id AS id_lokasi, r.period_key AS periode,
+                   r.record_date AS tgl_catat,
+                   r.prev_stand_lwbp AS stand_lwbp_lalu, r.stand_lwbp, r.prev_stand_wbp AS stand_wbp_lalu, r.stand_wbp,
+                   r.multiplier AS faktor_kali, r.kwh_lwbp, r.kwh_wbp, r.total_kwh,
+                   r.cost_lwbp AS biaya_lwbp, r.cost_wbp AS biaya_wbp, r.sub_total AS total_biaya,
+                   r.status, r.notes AS catatan, r.recorded_by AS dicatat_oleh, r.created_at, r.updated_at
+            FROM electricity_meter_records r
+            WHERE r.deleted_at IS NULL AND r.record_date >= :dari AND r.record_date < :sampai""");
+
+        d("sigma-air", sg, "Catatan Meter Air", "", SG, true, "tgl_catat, kode_catat", """
+            SELECT r.id, r.record_code AS kode_catat, r.location_id AS id_lokasi, r.record_date AS tgl_catat,
+                   r.previous_meter AS meter_lalu, r.current_meter AS meter_sekarang, r.usage_m3 AS pemakaian_m3,
+                   r.rate_per_m3 AS tarif_per_m3, r.usage_cost AS biaya,
+                   r.status, r.notes AS catatan, r.recorded_by AS dicatat_oleh, r.created_at, r.updated_at
+            FROM water_meter_records r
+            WHERE r.deleted_at IS NULL AND r.record_date >= :dari AND r.record_date < :sampai""");
+
+        d("sigma-efluen", sg, "Catatan Meter Efluen (Air Limbah)", "", SG, true, "tgl_catat, kode_catat", """
+            SELECT r.id, r.record_code AS kode_catat, r.location_id AS id_lokasi, r.record_date AS tgl_catat,
+                   r.previous_meter AS meter_lalu, r.current_meter AS meter_sekarang, r.usage_m3 AS pemakaian_m3,
+                   r.status, r.notes AS catatan, r.recorded_by AS dicatat_oleh, r.created_at, r.updated_at
+            FROM efluen_meter_records r
+            WHERE r.deleted_at IS NULL AND r.record_date >= :dari AND r.record_date < :sampai""");
+
+        // Kolom tabel lokasi belum dicek: sementara diambil apa adanya.
+        d("sigma-lokasi-listrik", sg, "Lokasi Meter Listrik", "", SG, false, "id", "SELECT * FROM electricity_locations");
+        d("sigma-lokasi-air", sg, "Lokasi Meter Air", "", SG, false, "id", "SELECT * FROM water_locations");
+        d("sigma-lokasi-efluen", sg, "Lokasi Meter Efluen", "", SG, false, "id", "SELECT * FROM efluen_locations");
     }
 
     private MappingKatalog() {}

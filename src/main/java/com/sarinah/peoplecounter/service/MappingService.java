@@ -18,16 +18,19 @@ public class MappingService {
 
     private final NamedParameterJdbcTemplate jdbc;
     private final ObjectProvider<NamedParameterJdbcTemplate> jdbcOsTicket;
+    private final ObjectProvider<NamedParameterJdbcTemplate> jdbcSigma;
     private final String legal;
 
     public MappingService(@Qualifier("jdbcSqlServer") NamedParameterJdbcTemplate jdbc,
                           @Qualifier("jdbcOsTicket") ObjectProvider<NamedParameterJdbcTemplate> jdbcOsTicket,
+                          @Qualifier("jdbcSigma") ObjectProvider<NamedParameterJdbcTemplate> jdbcSigma,
                           @Value("${mapping.db.legal:legal_siap}") String dbLegal,
                           @Value("${mapping.legal.prefix:legal_}") String prefixLegal) {
         if (!dbLegal.matches("\\w+") || !prefixLegal.matches("\\w*"))
             throw new IllegalArgumentException("mapping.db.legal / mapping.legal.prefix tidak valid");
         this.jdbc = jdbc;
         this.jdbcOsTicket = jdbcOsTicket;
+        this.jdbcSigma = jdbcSigma;
         this.legal = dbLegal + "." + prefixLegal;
     }
 
@@ -39,11 +42,14 @@ public class MappingService {
                 .replace("#DARI#", dari == null ? "" : dari.toString())
                 .replace("#SAMPAI#", akhir == null ? "" : akhir.toString())
                 .replace("#L#", legal);
-        boolean mysql = MappingKatalog.OT.equals(d.sumber());
-        NamedParameterJdbcTemplate db = mysql ? jdbcOsTicket.getIfAvailable() : jdbc;
-        if (db == null) throw new IllegalStateException("Koneksi osTicket belum aktif (osticket.datasource.enabled)");
+        boolean osticket = MappingKatalog.OT.equals(d.sumber());
+        boolean sigma = MappingKatalog.SG.equals(d.sumber());
+        NamedParameterJdbcTemplate db = osticket ? jdbcOsTicket.getIfAvailable()
+                : sigma ? jdbcSigma.getIfAvailable() : jdbc;
+        if (db == null) throw new IllegalStateException("Koneksi " + d.sumber()
+                + " belum aktif (" + (sigma ? "sigma" : "osticket") + ".datasource.enabled)");
         String full = "SELECT * FROM (" + sql + ") x ORDER BY " + d.urut()
-                + (mysql ? " LIMIT :size OFFSET :off" : " OFFSET :off ROWS FETCH NEXT :size ROWS ONLY");
+                + (osticket || sigma ? " LIMIT :size OFFSET :off" : " OFFSET :off ROWS FETCH NEXT :size ROWS ONLY");
 
         MapSqlParameterSource p = new MapSqlParameterSource()
                 .addValue("off", page * size)
