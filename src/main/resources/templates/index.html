@@ -28,6 +28,7 @@
                  tampil abu-abu, tidak bisa diklik (lihat app.js). -->
             <a href="#" data-tab="ringkasan" th:classappend="${!#lists.contains(fiturAktif, 'ringkasan')} ? 'nonaktif'">Ringkasan</a>
             <a href="#" data-tab="scantime"  th:classappend="${!#lists.contains(fiturAktif, 'scantime')} ? 'nonaktif'">Pelayanan Kasir</a>
+            <a href="#" data-tab="vendordo"  th:classappend="${!#lists.contains(fiturAktif, 'vendordo')} ? 'nonaktif'">Vendor DO &amp; Return</a>
             <a href="#" data-tab="bank"      th:classappend="${!#lists.contains(fiturAktif, 'bank')} ? 'nonaktif'">Bank &amp; Pembayaran</a>
             <a href="#" data-tab="lokasi"    th:classappend="${!#lists.contains(fiturAktif, 'lokasi')} ? 'nonaktif'">Lokasi &amp; Lantai</a>
             <a href="#" data-tab="brand"     th:classappend="${!#lists.contains(fiturAktif, 'brand')} ? 'nonaktif'">Brand &amp; Produk</a>
@@ -342,6 +343,54 @@
             </section>
         </div>
 
+        <div class="tab tersembunyi" data-panel="vendordo">
+
+            <section class="panel">
+                <div class="panel-head">
+                    <div>
+                        <h2>Vendor DO &amp; Return</h2>
+                        <p class="ket">Barang masuk dari vendor (DO) dan barang dikembalikan ke vendor (Return), per hari.
+                            Diambil <span id="vdWaktu">&mdash;</span>.</p>
+                    </div>
+                    <div class="aksi">
+                        <button class="btn btn-ghost" type="button" id="vdMuatUlang">Ambil ulang</button>
+                        <button class="btn" type="button" id="vdExport">Export Excel</button>
+                    </div>
+                </div>
+
+                <form class="filter filter-6" onsubmit="return false">
+                    <div class="f"><label>Dari</label><input type="date" id="vdDari"></div>
+                    <div class="f"><label>Sampai</label><input type="date" id="vdSampai"></div>
+                    <div class="f"><label>Brand</label><select id="vdBrand"></select></div>
+                    <div class="f"><label>Vendor</label><select id="vdVendor"></select></div>
+                    <div class="f"><label>Lokasi</label><select id="vdLokasi"></select></div>
+                    <div class="f"><label>&nbsp;</label><button class="btn btn-ghost" type="button" id="vdTampil">Tampilkan</button></div>
+                </form>
+
+                <p id="vdPesan" class="tersembunyi"></p>
+            </section>
+
+            <section class="kpi-baris" id="kpiVd"></section>
+
+            <section class="panel panel-tren">
+                <h2>DO dan Return per hari (qty)</h2>
+                <div id="chart-vd-hari" class="wadah-chart"></div>
+            </section>
+
+            <section class="panel">
+                <h2>Per brand</h2>
+                <p class="ket">% Return = qty return dibagi qty DO. Klik judul kolom untuk mengurutkan.</p>
+                <div class="tabel-bungkus"><table id="tabelVdBrand"></table></div>
+                <div class="halaman" id="halamanVdBrand"></div>
+            </section>
+
+            <section class="panel">
+                <h2>Rincian harian</h2>
+                <div class="tabel-bungkus"><table id="tabelVdHarian"></table></div>
+                <div class="halaman" id="halamanVdHarian"></div>
+            </section>
+        </div>
+
 <!--        <footer>-->
 <!--            <p>Angka di sini adalah nilai pembayaran dari <code>vw_POSPayment</code>,-->
 <!--               sama dengan pivot payment yang selama ini dipakai.-->
@@ -398,5 +447,6 @@
 <script th:src="@{/js/chart.js}"></script>
 <script th:src="@{/js/app.js}"></script>
 <script th:src="@{/js/scantime.js}"></script>
+<script th:src="@{/js/vendordo.js}"></script>
 </body>
 </html>

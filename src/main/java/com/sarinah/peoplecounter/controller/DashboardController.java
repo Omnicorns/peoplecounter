@@ -42,8 +42,9 @@ public class DashboardController {
     /** Sudah dijaga PenjagaSales: sampai di sini berarti sudah login. */
     @GetMapping("/sales")
     public String halaman(Model model, HttpSession session) {
-        model.addAttribute("fiturAktif",   fitur.daftar());
-        model.addAttribute("adaPos",       fitur.adaPos());
+        java.util.List<String> boleh = fitur.untuk(session);
+        model.addAttribute("fiturAktif",   boleh);
+        model.addAttribute("adaPos",       FiturSales.POS.stream().anyMatch(boleh::contains));
         model.addAttribute("namaPengguna", session.getAttribute(SalesLoginController.SESI_NAMA));
         model.addAttribute("batasDiamMenit", batasDiamMenit);
         return "index";

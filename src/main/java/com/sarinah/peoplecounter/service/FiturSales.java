@@ -14,7 +14,7 @@ import java.util.Set;
  *
  *   sales.fitur-aktif=scantime                     hanya Pelayanan Kasir (bawaan)
  *   sales.fitur-aktif=ringkasan,scantime           ditambah Ringkasan
- *   sales.fitur-aktif=ringkasan,scantime,bank,lokasi,brand,tabel   semuanya
+ *   sales.fitur-aktif=ringkasan,scantime,bank,lokasi,brand,tabel,vendordo   semuanya
  *
  * Tab yang tidak aktif tetap tampil di menu tapi abu-abu dan tidak bisa
  * diklik, endpoint datanya menolak permintaan, dan -- yang paling penting --
@@ -28,6 +28,7 @@ public class FiturSales {
     /** Tab yang datanya dari /api/dashboard (payment POS). */
     public static final List<String> POS = List.of("ringkasan", "bank", "lokasi", "brand", "tabel");
     public static final String PELAYANAN = "scantime";
+    public static final String VENDOR_DO = "vendordo";
 
     private final Set<String> aktif;
 
@@ -46,4 +47,16 @@ public class FiturSales {
     public boolean adaPos() { return POS.stream().anyMatch(aktif::contains); }
 
     public List<String> daftar() { return List.copyOf(aktif); }
+
+    /** Tab untuk satu akun: yang aktif dan diizinkan. izin null/kosong = semua yang aktif. */
+    public List<String> untuk(java.util.Collection<?> izin) {
+        if (izin == null || izin.isEmpty()) return daftar();
+        return aktif.stream().filter(f -> izin.contains(f)).toList();
+    }
+
+    /** Daftar izin dari session (SalesLoginController.SESI_FITUR). */
+    public List<String> untuk(jakarta.servlet.http.HttpSession s) {
+        Object v = s == null ? null : s.getAttribute("SALES_FITUR");
+        return untuk(v instanceof java.util.Collection<?> c ? c : null);
+    }
 }
