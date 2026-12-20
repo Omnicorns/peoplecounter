@@ -17,6 +17,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -54,15 +57,18 @@ public class SalesLoginController {
     public static final String SESI_PENGGUNA = "SALES_USER";
     public static final String SESI_NAMA     = "SALES_NAMA";
     public static final String SESI_TERAKHIR = "SALES_TERAKHIR";   // epoch ms aktivitas terakhir
+    /** Daftar tab yang boleh dibuka akun ini (List<String>); null = semua tab yang aktif. */
+    public static final String SESI_FITUR    = "SALES_FITUR";
 
     private static final String PESAN_GAGAL = "Username atau password salah.";
     private static final int      BATAS_GAGAL = 5;
     private static final Duration LAMA_KUNCI  = Duration.ofMinutes(15);
 
-    private final String username;
-    private final String nama;
-    private final byte[] password;
-    private final long   batasDiamMenit;
+    /** fitur kosong = semua tab yang aktif di sales.fitur-aktif. */
+    private record Akun(String username, String nama, byte[] password, List<String> fitur) { }
+
+    private final List<Akun> akun = new ArrayList<>();
+    private final long batasDiamMenit;
 
     private record Gagal(int kali, Instant sejak) { }
     private final Map<String, Gagal> gagal = new ConcurrentHashMap<>();
@@ -70,14 +76,29 @@ public class SalesLoginController {
     public SalesLoginController(@Value("${sales.akun.username:direksi.user}") String username,
                                 @Value("${sales.akun.nama:Direksi}") String nama,
                                 @Value("${sales.akun.password:}") String password,
+                                @Value("${sales.akun.fitur:}") String fitur,
+                                @Value("${sales.akun2.username:}") String username2,
+                                @Value("${sales.akun2.nama:}") String nama2,
+                                @Value("${sales.akun2.password:}") String password2,
+                                @Value("${sales.akun2.fitur:}") String fitur2,
                                 @Value("${sales.batas-diam-menit:30}") long batasDiamMenit) {
-        this.username = username.trim().toLowerCase(Locale.ROOT);
-        this.nama     = nama == null || nama.isBlank() ? this.username : nama.trim();
-        this.password = password == null ? new byte[0] : password.getBytes(StandardCharsets.UTF_8);
+        tambah(username, nama, password, fitur);
+        tambah(username2, nama2, password2, fitur2);
         this.batasDiamMenit = Math.max(1, batasDiamMenit);
-        if (this.password.length == 0) {
-            log.warn("SALES_PASSWORD belum diisi: login dashboard sales ({}) tidak bisa dipakai.", this.username);
+    }
+
+    private void tambah(String username, String nama, String password, String fitur) {
+        if (username == null || username.isBlank()) return;
+        String u = username.trim().toLowerCase(Locale.ROOT);
+        byte[] pw = password == null ? new byte[0] : password.getBytes(StandardCharsets.UTF_8);
+        if (pw.length == 0) {
+            log.warn("Password akun dashboard sales '{}' belum diisi: akun ini tidak bisa login.", u);
+            return;
         }
+        List<String> f = fitur == null || fitur.isBlank() ? List.of()
+                : Arrays.stream(fitur.split(",")).map(x -> x.trim().toLowerCase(Locale.ROOT))
+                        .filter(x -> !x.isEmpty()).toList();
+        akun.add(new Akun(u, nama == null || nama.isBlank() ? u : nama.trim(), pw, f));
     }
 
     @GetMapping("/sales/login")
@@ -115,7 +136,7 @@ public class SalesLoginController {
             model.addAttribute("error", "Username dan password wajib diisi.");
             return "sales-login";
         }
-        if (this.password.length == 0) {
+        if (akun.isEmpty()) {
             model.addAttribute("error", "Login dashboard belum diatur. Hubungi tim IT.");
             return "sales-login";
         }
@@ -131,10 +152,14 @@ public class SalesLoginController {
 
         /* Keduanya selalu dibandingkan, dan dengan waktu tetap: lama proses
            tidak membocorkan mana yang salah. */
-        boolean userCocok = MessageDigest.isEqual(kunci.getBytes(StandardCharsets.UTF_8),
-                                                  username.getBytes(StandardCharsets.UTF_8));
-        boolean passCocok = MessageDigest.isEqual(password.getBytes(StandardCharsets.UTF_8), this.password);
-        if (!(userCocok & passCocok)) {
+        Akun cocok = null;
+        for (Akun a : akun) {
+            boolean userCocok = MessageDigest.isEqual(kunci.getBytes(StandardCharsets.UTF_8),
+                                                      a.username().getBytes(StandardCharsets.UTF_8));
+            boolean passCocok = MessageDigest.isEqual(password.getBytes(StandardCharsets.UTF_8), a.password());
+            if (userCocok & passCocok) cocok = a;
+        }
+        if (cocok == null) {
             catatGagal(kunciGagal);
             log.warn("Login dashboard sales gagal untuk '{}' dari {}", kunci, request.getRemoteAddr());
             model.addAttribute("error", PESAN_GAGAL);
@@ -145,10 +170,12 @@ public class SalesLoginController {
         request.getSession(true);
         request.changeSessionId();
         HttpSession session = request.getSession();
-        session.setAttribute(SESI_PENGGUNA, username);
-        session.setAttribute(SESI_NAMA,     nama);
+        session.setAttribute(SESI_PENGGUNA, cocok.username());
+        session.setAttribute(SESI_NAMA,     cocok.nama());
+        if (cocok.fitur().isEmpty()) session.removeAttribute(SESI_FITUR);
+        else session.setAttribute(SESI_FITUR, new ArrayList<>(cocok.fitur()));
         session.setAttribute(SESI_TERAKHIR, System.currentTimeMillis());
-        log.info("Login dashboard sales: '{}' dari {}", username, request.getRemoteAddr());
+        log.info("Login dashboard sales: '{}' dari {}", cocok.username(), request.getRemoteAddr());
         return "redirect:" + tujuan(next);
     }
 
@@ -179,6 +206,7 @@ public class SalesLoginController {
         session.removeAttribute(SESI_PENGGUNA);
         session.removeAttribute(SESI_NAMA);
         session.removeAttribute(SESI_TERAKHIR);
+        session.removeAttribute(SESI_FITUR);
     }
 
     /** Hanya ke halaman dashboard sales sendiri -- bukan alamat apa pun yang dikirim lewat parameter. */

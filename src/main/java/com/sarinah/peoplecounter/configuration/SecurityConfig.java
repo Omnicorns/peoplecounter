@@ -79,6 +79,8 @@ public class SecurityConfig {
             "/api/dashboard",
             "/api/scantime",
             "/api/scantime/export",
+            "/api/vendordo",
+            "/api/vendordo/export",
             "/pivot.csv",
             "/data.csv",
             "/brand.csv",

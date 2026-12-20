@@ -397,7 +397,10 @@
     /* ---------------- bagian milik POS ---------------- */
 
     function aturMilikPos() {
-        var disini = !panel.classList.contains('tersembunyi');
+        /* Tab non-POS (Pelayanan Kasir, Vendor DO): filter dan KPI POS disembunyikan. */
+        var disini = Array.prototype.some.call(
+            document.querySelectorAll('.tab[data-panel="scantime"], .tab[data-panel="vendordo"]'),
+            function (p) { return !p.classList.contains('tersembunyi'); });
         milikPos.forEach(function (el) { if (el) el.classList.toggle('tersembunyi', disini); });
     }
 

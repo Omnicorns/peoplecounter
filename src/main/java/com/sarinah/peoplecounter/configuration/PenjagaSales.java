@@ -38,6 +38,7 @@ public class PenjagaSales implements HandlerInterceptor {
             "/sales", "/sales/aktif",
             "/api/dashboard",
             "/api/scantime", "/api/scantime/export",
+            "/api/vendordo", "/api/vendordo/export",
             "/pivot.csv", "/data.csv", "/brand.csv");
 
     private final FiturSales fitur;
@@ -81,7 +82,7 @@ public class PenjagaSales implements HandlerInterceptor {
             return false;
         }
 
-        if (!fiturBoleh(jalur)) {
+        if (!fiturBoleh(jalur, fitur.untuk(s))) {
             kirim(res, HttpServletResponse.SC_NOT_FOUND, "{\"error\":\"Fitur ini sedang dinonaktifkan.\"}");
             return false;
         }
@@ -91,9 +92,12 @@ public class PenjagaSales implements HandlerInterceptor {
         return true;
     }
 
-    private boolean fiturBoleh(String jalur) {
-        if (jalur.startsWith("/api/scantime")) return fitur.aktif(FiturSales.PELAYANAN);
-        if (jalur.equals("/api/dashboard") || jalur.endsWith(".csv")) return fitur.adaPos();
+    /** boleh = tab yang aktif DAN diizinkan untuk akun yang sedang login. */
+    private static boolean fiturBoleh(String jalur, java.util.List<String> boleh) {
+        if (jalur.startsWith("/api/scantime")) return boleh.contains(FiturSales.PELAYANAN);
+        if (jalur.startsWith("/api/vendordo")) return boleh.contains(FiturSales.VENDOR_DO);
+        if (jalur.equals("/api/dashboard") || jalur.endsWith(".csv"))
+            return FiturSales.POS.stream().anyMatch(boleh::contains);
         return true;    // halaman /sales sendiri
     }
 
