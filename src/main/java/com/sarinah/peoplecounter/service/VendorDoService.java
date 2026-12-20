@@ -19,10 +19,11 @@ import java.util.concurrent.ConcurrentHashMap;
  * ke vendor), harian per brand, vendor, dan lokasi. Sumber: salinan Odoo di
  * SARINAH_ODOO (stock_picking + stock_move yang sudah done).
  *
- * Jenis dokumen dikenali dari nama operation type (stock_picking_type.name):
- *   vendordo.pola-tipe=%Vendor DO%        semua yang ikut dihitung
- *   vendordo.pola-return=%Return%         di antaranya yang dihitung sebagai Return
- * Lokasi: DO = lokasi tujuan, Return = lokasi asal (gudang/gerai yang mengirim balik).
+ * Jenis dokumen dikenali dari lokasi vendor (stock_location.usage = 'supplier'),
+ * bukan dari nama operation type (di Odoo namanya Receipts, RMA Receipts, dst):
+ *   asal  = lokasi vendor  -> DO      (barang masuk dari vendor)
+ *   tujuan = lokasi vendor -> RETURN  (barang dikembalikan ke vendor)
+ * Lokasi yang ditampilkan: DO = lokasi tujuan, Return = lokasi asal.
  */
 @Service
 public class VendorDoService {
@@ -41,15 +42,14 @@ public class VendorDoService {
                COUNT(DISTINCT picking_id) AS dokumen, SUM(qty) AS qty, SUM(nilai) AS nilai
         FROM (
             SELECT CAST(DATEADD(HOUR, 7, pk.date_done) AS date) AS tanggal,
-                   CASE WHEN t.name LIKE :polaReturn THEN 'RETURN' ELSE 'DO' END AS jenis,
+                   CASE WHEN ld.usage = 'supplier' THEN 'RETURN' ELSE 'DO' END AS jenis,
                    ISNULL(NULLIF(LTRIM(RTRIM(b.name)), ''), '(Tanpa brand)') AS brand,
                    ISNULL(NULLIF(LTRIM(RTRIM(COALESCE(pc.name, p.name))), ''), '(Tanpa vendor)') AS vendor,
-                   ISNULL(CASE WHEN t.name LIKE :polaReturn THEN ls.complete_name ELSE ld.complete_name END, '-') AS lokasi,
+                   ISNULL(CASE WHEN ld.usage = 'supplier' THEN ls.complete_name ELSE ld.complete_name END, '-') AS lokasi,
                    pk.id AS picking_id,
                    ISNULL(sm.product_uom_qty, 0) AS qty,
                    ISNULL(sm.product_uom_qty, 0) * ISNULL(sm.price_unit, 0) AS nilai
             FROM SARINAH_ODOO.dbo.vw_Stock_Picking pk
-            JOIN SARINAH_ODOO.dbo.stock_picking_type t   ON t.id = pk.picking_type_id
             JOIN SARINAH_ODOO.dbo.vw_Stock_Move sm       ON sm.picking_id = pk.id AND sm.state = 'done'
             LEFT JOIN SARINAH_ODOO.dbo.vw_Product_Product pp  ON pp.id = sm.product_id
             LEFT JOIN SARINAH_ODOO.dbo.vw_Product_Template pt ON pt.id = pp.product_tmpl_id
@@ -59,24 +59,20 @@ public class VendorDoService {
             LEFT JOIN SARINAH_ODOO.dbo.stock_location ls      ON ls.id = pk.location_id
             LEFT JOIN SARINAH_ODOO.dbo.stock_location ld      ON ld.id = pk.location_dest_id
             WHERE pk.state = 'done'
-              AND t.name LIKE :polaTipe
+              AND (   (ls.usage = 'supplier' AND ISNULL(ld.usage, '') <> 'supplier')
+                   OR (ld.usage = 'supplier' AND ISNULL(ls.usage, '') <> 'supplier'))
               AND pk.date_done >= :dariUtc AND pk.date_done < :sampaiUtc
         ) x
         GROUP BY tanggal, jenis, brand, vendor, lokasi
         """;
 
     private final NamedParameterJdbcTemplate jdbc;
-    private final String polaTipe, polaReturn;
     private final long umurCacheMs;
     private final Map<String, Simpan> cache = new ConcurrentHashMap<>();
 
     public VendorDoService(@Qualifier("jdbcSqlServer") NamedParameterJdbcTemplate jdbc,
-                           @Value("${vendordo.pola-tipe:%Vendor DO%}") String polaTipe,
-                           @Value("${vendordo.pola-return:%Return%}") String polaReturn,
                            @Value("${vendordo.cache-menit:10}") long cacheMenit) {
         this.jdbc = jdbc;
-        this.polaTipe = polaTipe;
-        this.polaReturn = polaReturn;
         this.umurCacheMs = Math.max(0, cacheMenit) * 60_000L;
     }
 
@@ -86,8 +82,6 @@ public class VendorDoService {
         if (!muatUlang && s != null && System.currentTimeMillis() - s.kapan() < umurCacheMs) return s.hasil();
 
         MapSqlParameterSource p = new MapSqlParameterSource()
-                .addValue("polaTipe", polaTipe)
-                .addValue("polaReturn", polaReturn)
                 .addValue("dariUtc", Timestamp.valueOf(dari.atStartOfDay().minusHours(7)))
                 .addValue("sampaiUtc", Timestamp.valueOf(sampai.plusDays(1).atStartOfDay().minusHours(7)));
         List<Baris> data = jdbc.query(SQL, p, (rs, i) -> new Baris(
