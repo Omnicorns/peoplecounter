@@ -148,7 +148,9 @@
 
     /* =====================================================================
        BRAND
-       baris: [bulan, jenis, iBrand, iLokasi, iKategori, dok, qty, nilai]
+       baris: [bulan, jenis, iBrand, iLokasi, iKategori, iDokumen, qty, nilai]
+       Satu dokumen bisa muncul di beberapa baris (beda brand/kategori), jadi
+       jumlah DO dihitung dari dokumen unik, bukan dijumlah.
        ===================================================================== */
     function muatBrand(paksa) {
         if (sedangMuat) return;
@@ -166,15 +168,22 @@
     function hitungBrand() {
         var lok = $('vdBrLokasi').value, kat = $('vdBrKategori').value, bln = Number($('vdBrBulan').value || 0);
         var iLok = lok ? br.lokasi.indexOf(lok) : -1, iKat = kat ? br.kategori.indexOf(kat) : -1;
-        var m = {};
+        var m = {}, dokTotal = [new Set(), new Set()];
         br.baris.forEach(function (r) {
             if (bln && r[0] !== bln) return;
             if (iLok >= 0 && r[3] !== iLok) return;
             if (iKat >= 0 && r[4] !== iKat) return;
-            var b = m[r[2]] || (m[r[2]] = { nama: br.brand[r[2]], qty: 0, dok: 0, retur: 0, dokRetur: 0 });
-            if (r[1] === 1) { b.retur += r[6]; b.dokRetur += r[5]; } else { b.qty += r[6]; b.dok += r[5]; }
+            var b = m[r[2]] || (m[r[2]] = { nama: br.brand[r[2]], qty: 0, retur: 0, dSet: [new Set(), new Set()] });
+            if (r[1] === 1) b.retur += r[6]; else b.qty += r[6];
+            b.dSet[r[1]].add(r[5]);
+            dokTotal[r[1]].add(r[5]);
         });
-        return Object.keys(m).map(function (k) { return m[k]; });
+        var hasil = Object.keys(m).map(function (k) {
+            var b = m[k]; b.dok = b.dSet[0].size; b.dokRetur = b.dSet[1].size; delete b.dSet; return b;
+        });
+        hasil.dokMasuk = dokTotal[0].size;
+        hasil.dokRetur = dokTotal[1].size;
+        return hasil;
     }
 
     function gambarBrand() {
@@ -182,7 +191,8 @@
         var semua = hitungBrand();
         var aktif = semua.filter(function (b) { return b.qty > 0; });
         var tq = 0, td = 0, tr = 0;
-        semua.forEach(function (b) { tq += b.qty; td += b.dok; tr += b.retur; });
+        semua.forEach(function (b) { tq += b.qty; tr += b.retur; });
+        td = semua.dokMasuk;
         var kartu = [
             ['b1', 'Total Volume', n(tq) + ' PCS', 'Total unit produk masuk'],
             ['b2', 'Jumlah DO Masuk', n(td) + ' DO', 'DO tervalidasi'],

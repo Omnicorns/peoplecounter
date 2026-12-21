@@ -18,16 +18,17 @@ import java.util.concurrent.ConcurrentHashMap;
  * Vendor DO (barang masuk dari vendor) dan DO Retur (barang dikembalikan ke vendor).
  * Sumber: salinan Odoo di SARINAH_ODOO, dokumen stock_picking yang sudah done.
  *
- * DO / Retur dikenali dari lokasi vendor (stock_location.usage = 'supplier'):
- *   asal = lokasi vendor -> DO,   tujuan = lokasi vendor -> RETUR.
- * Brand = mitra/vendor di dokumen (commercial partner), seperti di laporan gudang.
- *   Kalau dokumen tanpa partner: partner di stock move -> pemilik produk (owner_id)
- *   -> brand produk -> "(Tanpa vendor)".
+ * DO / Retur dikenali dari operation type, sama dengan laporan gudang:
+ *   vendordo.tipe-masuk=RMA Receipts          -> DO masuk
+ *   vendordo.tipe-retur=RMA Delivery Orders   -> DO retur
+ * (Receipts biasa = pembelian, tidak ikut.)
+ * Brand = brand produk (product brand_id). Kalau kosong: vendor di dokumen ->
+ * partner di stock move -> pemilik produk (owner_id) -> "(Tanpa vendor)".
  * Lokasi = gudang/gerai Sarinah: DO = lokasi tujuan, Retur = lokasi asal.
  *
  * Data dikirim ringkas (per bulan) dan dalam bentuk larik + kamus supaya kecil:
  *   overview : per tahun, bulan, jenis, lokasi       (semua tahun sejak vendordo.tahun-awal)
- *   brand    : per bulan, jenis, brand, lokasi, kategori (satu tahun)
+ *   brand    : per dokumen, brand, kategori (satu tahun); jumlah DO = dokumen unik
  */
 @Service
 public class VendorDoService {
@@ -36,14 +37,15 @@ public class VendorDoService {
     private static final String DASAR = """
             SELECT YEAR(DATEADD(HOUR, 7, pk.date_done))  AS tahun,
                    MONTH(DATEADD(HOUR, 7, pk.date_done)) AS bulan,
-                   CASE WHEN ld.usage = 'supplier' THEN 1 ELSE 0 END AS jenis,
-                   ISNULL(NULLIF(LTRIM(RTRIM(COALESCE(pc.name, p.name, mpc.name, mp.name, opc.name, op.name, b.name))), ''), '(Tanpa vendor)') AS brand,
-                   ISNULL(CASE WHEN ld.usage = 'supplier' THEN ls.complete_name ELSE ld.complete_name END, '-') AS lokasi,
+                   CASE WHEN t.name = :tipeRetur THEN 1 ELSE 0 END AS jenis,
+                   ISNULL(NULLIF(LTRIM(RTRIM(COALESCE(b.name, pc.name, p.name, mpc.name, mp.name, opc.name, op.name))), ''), '(Tanpa vendor)') AS brand,
+                   ISNULL(CASE WHEN t.name = :tipeRetur THEN ls.complete_name ELSE ld.complete_name END, '-') AS lokasi,
                    ISNULL(NULLIF(LEFT(c.complete_name, CHARINDEX(' / ', c.complete_name + ' / ') - 1), ''), '(Tanpa kategori)') AS kategori,
                    pk.id AS picking_id,
                    ISNULL(sm.product_uom_qty, 0) AS qty,
                    ISNULL(sm.product_uom_qty, 0) * ISNULL(pt.list_price, 0) AS nilai
             FROM SARINAH_ODOO.dbo.vw_Stock_Picking pk
+            JOIN SARINAH_ODOO.dbo.stock_picking_type t        ON t.id = pk.picking_type_id
             JOIN SARINAH_ODOO.dbo.vw_Stock_Move sm            ON sm.picking_id = pk.id AND sm.state = 'done'
             LEFT JOIN SARINAH_ODOO.dbo.vw_Product_Product pp  ON pp.id = sm.product_id
             LEFT JOIN SARINAH_ODOO.dbo.vw_Product_Template pt ON pt.id = pp.product_tmpl_id
@@ -59,25 +61,30 @@ public class VendorDoService {
             LEFT JOIN SARINAH_ODOO.dbo.stock_location ld      ON ld.id = pk.location_dest_id
             WHERE pk.state = 'done'
               AND pk.date_done >= :dariUtc AND pk.date_done < :sampaiUtc
-              AND (   (ls.usage = 'supplier' AND ISNULL(ld.usage, '') <> 'supplier')
-                   OR (ld.usage = 'supplier' AND ISNULL(ls.usage, '') <> 'supplier'))
+              AND t.name IN (:tipeMasuk, :tipeRetur)
             """;
 
     private static final String SQL_OVERVIEW = "SELECT tahun, bulan, jenis, lokasi, COUNT(DISTINCT picking_id) AS dok, SUM(qty) AS qty FROM ("
             + DASAR + ") x GROUP BY tahun, bulan, jenis, lokasi";
 
-    private static final String SQL_BRAND = "SELECT bulan, jenis, brand, lokasi, kategori, COUNT(DISTINCT picking_id) AS dok,"
-            + " SUM(qty) AS qty, SUM(nilai) AS nilai FROM (" + DASAR + ") x GROUP BY bulan, jenis, brand, lokasi, kategori";
+    /** Per dokumen x brand x kategori, supaya jumlah DO bisa dihitung persis (distinct) di peramban. */
+    private static final String SQL_BRAND = "SELECT picking_id, bulan, jenis, brand, lokasi, kategori,"
+            + " SUM(qty) AS qty, SUM(nilai) AS nilai FROM (" + DASAR + ") x GROUP BY picking_id, bulan, jenis, brand, lokasi, kategori";
 
     private final NamedParameterJdbcTemplate jdbc;
     private final int tahunAwal;
+    private final String tipeMasuk, tipeRetur;
     private final long umurCacheMs;
     private record Simpan(Map<String, Object> isi, long kapan) { }
     private final Map<String, Simpan> cache = new ConcurrentHashMap<>();
 
     public VendorDoService(@Qualifier("jdbcSqlServer") NamedParameterJdbcTemplate jdbc,
                            @Value("${vendordo.tahun-awal:2025}") int tahunAwal,
-                           @Value("${vendordo.cache-menit:15}") long cacheMenit) {
+                           @Value("${vendordo.cache-menit:15}") long cacheMenit,
+                           @Value("${vendordo.tipe-masuk:RMA Receipts}") String tipeMasuk,
+                           @Value("${vendordo.tipe-retur:RMA Delivery Orders}") String tipeRetur) {
+        this.tipeMasuk = tipeMasuk.trim();
+        this.tipeRetur = tipeRetur.trim();
         this.jdbc = jdbc;
         this.tahunAwal = tahunAwal;
         this.umurCacheMs = Math.max(0, cacheMenit) * 60_000L;
@@ -85,8 +92,10 @@ public class VendorDoService {
 
     public int tahunAwal() { return tahunAwal; }
 
-    private static MapSqlParameterSource rentang(int dari, int sampai) {
+    private MapSqlParameterSource rentang(int dari, int sampai) {
         return new MapSqlParameterSource()
+                .addValue("tipeMasuk", tipeMasuk)
+                .addValue("tipeRetur", tipeRetur)
                 .addValue("dariUtc", Timestamp.valueOf(LocalDate.of(dari, 1, 1).atStartOfDay().minusHours(7)))
                 .addValue("sampaiUtc", Timestamp.valueOf(LocalDate.of(sampai + 1, 1, 1).atStartOfDay().minusHours(7)));
     }
@@ -125,13 +134,13 @@ public class VendorDoService {
         });
     }
 
-    /** Satu tahun: baris [bulan, jenis, iBrand, iLokasi, iKategori, dok, qty, nilai]. */
+    /** Satu tahun: baris [bulan, jenis, iBrand, iLokasi, iKategori, iDokumen, qty, nilai]. */
     public Map<String, Object> brand(int tahun, boolean muatUlang) {
         return dariCache("brand-" + tahun, muatUlang, () -> {
-            Kamus br = new Kamus(), lok = new Kamus(), kat = new Kamus();
+            Kamus br = new Kamus(), lok = new Kamus(), kat = new Kamus(), dok = new Kamus();
             List<Object[]> baris = jdbc.query(SQL_BRAND, rentang(tahun, tahun), (rs, i) -> new Object[] {
                     rs.getInt("bulan"), rs.getInt("jenis"), br.id(rs.getString("brand")), lok.id(rs.getString("lokasi")),
-                    kat.id(rs.getString("kategori")), rs.getLong("dok"), Math.round(rs.getDouble("qty")),
+                    kat.id(rs.getString("kategori")), dok.id(rs.getString("picking_id")), Math.round(rs.getDouble("qty")),
                     Math.round(rs.getDouble("nilai")) });
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("tahun", tahun);
@@ -150,13 +159,15 @@ public class VendorDoService {
         Map<String, Object> d = brand(tahun, false);
         List<String> br = (List<String>) d.get("brand"), lok = (List<String>) d.get("lokasi"), kat = (List<String>) d.get("kategori");
         Map<String, double[]> per = new TreeMap<>();   // qtyDO, qtyRetur, dokDO, dokRetur, nilaiDO
+        Set<String> sudah = new HashSet<>();            // brand|jenis|dokumen yang sudah dihitung
         for (Object[] b : (List<Object[]>) d.get("baris")) {
             if (bulan > 0 && (int) b[0] != bulan) continue;
             if (lokasi != null && !lokasi.isBlank() && !lok.get((int) b[3]).equals(lokasi)) continue;
             if (kategori != null && !kategori.isBlank() && !kat.get((int) b[4]).equals(kategori)) continue;
             double[] v = per.computeIfAbsent(br.get((int) b[2]), k -> new double[5]);
             int j = (int) b[1];
-            v[j] += (long) b[6]; v[2 + j] += (long) b[5];
+            v[j] += (long) b[6];
+            if (sudah.add(b[2] + "|" + j + "|" + b[5])) v[2 + j] += 1;
             if (j == 0) v[4] += (long) b[7];
         }
         List<Map.Entry<String, double[]>> urut = new ArrayList<>(per.entrySet());
@@ -166,7 +177,7 @@ public class VendorDoService {
             x.baris().teks("Vendor DO & Retur per brand, tahun " + tahun
                     + (bulan > 0 ? ", bulan " + bulan : "") + (lokasi == null || lokasi.isBlank() ? "" : ", " + lokasi)
                     + (kategori == null || kategori.isBlank() ? "" : ", " + kategori), ExcelAliran.JUDUL).selesai();
-            x.baris().teks("Brand = mitra/vendor di dokumen. % Retur = qty retur / qty DO masuk.", ExcelAliran.MIRING).selesai();
+            x.baris().teks("DO = " + tipeMasuk + ", Retur = " + tipeRetur + ". Brand = brand produk (kosong: vendor). % Retur = qty retur / qty DO masuk.", ExcelAliran.MIRING).selesai();
             x.baris().selesai();
             x.baris().teks("#", ExcelAliran.JUDUL).teks("Brand", ExcelAliran.JUDUL).teks("Qty DO Masuk", ExcelAliran.JUDUL)
              .teks("Jumlah DO", ExcelAliran.JUDUL).teks("Qty Retur", ExcelAliran.JUDUL).teks("Jumlah Retur", ExcelAliran.JUDUL)
