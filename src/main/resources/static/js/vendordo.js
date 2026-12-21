@@ -1,10 +1,13 @@
 /* =========================================================================
-   Tab Vendor DO & Return.
+   Tab Vendor DO & Retur: dua tampilan.
 
-   Berdiri sendiri seperti scantime.js. Data dari /api/vendordo (per hari,
-   brand, vendor, lokasi), diambil saat tab dibuka. Filter brand/vendor/lokasi
-   diterapkan di peramban, jadi ganti filter tidak perlu ke server. Ganti
-   tanggal = ambil ulang dari server.
+   Warehouse Overview : DO masuk vs DO retur per tahun (sejak vendordo.tahun-awal),
+                        filter lokasi + bulan (berlaku semua tahun), tren per bulan.
+   Brand              : satu tahun, filter lokasi / kategori / bulan, Top 30 brand
+                        (volume, jumlah DO, retur) + peringkat dengan pencarian.
+
+   Server mengirim data ringkas per bulan (larik + kamus). Semua filter dihitung
+   di peramban; hanya ganti tahun (Brand) dan Sinkronkan Data yang ke server.
    ========================================================================= */
 (function () {
     var G = window.Grafik;
@@ -12,38 +15,26 @@
     var tautan = document.querySelector('#tabBar a[data-tab="vendordo"]');
     if (!G || !panel || !tautan) return;
 
-    var semua = null;          // baris dari server
-    var sedangMuat = false, antri = null, jedaTgl = null;
-    var urutBrand = { kolom: 'qtyDo', turun: true };
-    var hlmBrand = 1, hlmHarian = 1, PER_HLM = 25;
-
     var $ = function (id) { return document.getElementById(id); };
-    var fDari = $('vdDari'), fSampai = $('vdSampai'),
-        fBrand = $('vdBrand'), fVendor = $('vdVendor'), fLokasi = $('vdLokasi');
+    var BULAN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    var BULAN_PANJANG = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus',
+                         'September', 'Oktober', 'November', 'Desember'];
+    var WARNA_TAHUN = ['#3B82F6', '#10B981', '#8B5CF6', '#F59E0B', '#EF4444'];
     var milikPos = [$('kpiBaris'), $('formFilter')];
 
-    /* ---------------- format ---------------- */
+    var mode = 'overview';           // overview | brand
+    var ov = null, br = null;        // data dari server
+    var top = 'qty';
+    var sedangMuat = false;
+
+    /* ---------------- bantu ---------------- */
     function aman(s) {
         return String(s).replace(/[&<>"']/g, function (c) {
             return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
         });
     }
     function n(v) { return G.angka(Math.round(v || 0)); }
-    /** Rp 2,49 miliar / Rp 340,5 juta: satuan ditulis lengkap supaya jelas. */
-    function rpJelas(v) {
-        var a = Math.abs(v || 0);
-        if (a >= 1e12) return 'Rp ' + G.desimal(v / 1e12, 2) + ' triliun';
-        if (a >= 1e9)  return 'Rp ' + G.desimal(v / 1e9, 2) + ' miliar';
-        if (a >= 1e6)  return 'Rp ' + G.desimal(v / 1e6, 1) + ' juta';
-        return G.rupiah(v);
-    }
     function pct(a, b) { return b > 0 ? G.desimal(a / b * 100, 1) + '%' : '-'; }
-    function tgl(iso) {   // 2026-12-01 -> 01/12
-        var p = String(iso).split('-'); return p[2] + '/' + p[1];
-    }
-    function isoHari(d) {
-        return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-    }
     function pesan(t, gagal) {
         var el = $('vdPesan');
         el.textContent = t || '';
@@ -51,206 +42,256 @@
         el.classList.toggle('kotak-gagal', !!gagal);
     }
     function keLogin() { window.location.href = '/sales/login?next=' + encodeURIComponent('/sales'); }
+    function ambil(url) {
+        return fetch(url, { headers: { 'Accept': 'application/json' } }).then(function (r) {
+            if (r.status === 401) { keLogin(); return new Promise(function () {}); }
+            return r.json().then(function (j) {
+                if (j.error) throw new Error(j.error + (j.rinci ? ' (' + j.rinci + ')' : ''));
+                return j;
+            });
+        });
+    }
+    function isiSelect(el, daftar, semua, nilaiLama) {
+        el.innerHTML = (semua ? '<option value="">' + semua + '</option>' : '')
+            + daftar.map(function (x) {
+                var v = Array.isArray(x) ? x[0] : x, t = Array.isArray(x) ? x[1] : x;
+                return '<option value="' + aman(v) + '">' + aman(t) + '</option>';
+            }).join('');
+        if (nilaiLama != null && Array.prototype.some.call(el.options, function (o) { return o.value === String(nilaiLama); }))
+            el.value = nilaiLama;
+    }
+    function urutTeks(a) { return a.slice().sort(function (x, y) { return x.localeCompare(y, 'id'); }); }
+    function waktu(s) { $('vdWaktu').textContent = String(s || '').replace('T', ' ').substring(0, 16); }
 
-    /* ---------------- ambil data ---------------- */
-    (function awal() {
-        var kini = new Date();
-        fSampai.value = isoHari(kini);
-        fDari.value = isoHari(new Date(kini.getFullYear(), kini.getMonth(), 1));
-    })();
-
-    function param() {
-        var p = new URLSearchParams();
-        p.set('dari', fDari.value);
-        p.set('sampai', fSampai.value);
-        return p;
+    /* ---------------- grafik garis per tahun ---------------- */
+    function garis(wadah, seri) {
+        var W = 1000, H = 320, L = 62, R = 20, A = 24, B = 34;
+        var maks = 0;
+        seri.forEach(function (s) { s.nilai.forEach(function (v) { if (v > maks) maks = v; }); });
+        if (!maks) { wadah.innerHTML = '<p class="kosong">Tidak ada data</p>'; return; }
+        var langkah = Math.pow(10, Math.floor(Math.log10(maks)));
+        var atas = Math.ceil(maks / langkah * 1.1) * langkah;
+        var x = function (i) { return L + (W - L - R) * (i + 0.5) / 12; };
+        var y = function (v) { return A + (H - A - B) * (1 - v / atas); };
+        var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">';
+        for (var g = 0; g <= 4; g++) {
+            var gv = atas * g / 4, gy = y(gv);
+            svg += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + gy + '" y2="' + gy + '" stroke="#eef1f6"/>'
+                 + '<text x="' + (L - 8) + '" y="' + (gy + 4) + '" text-anchor="end" font-size="11" fill="#667085">'
+                 + G.singkat(gv) + '</text>';
+        }
+        BULAN.forEach(function (b, i) {
+            svg += '<text x="' + x(i) + '" y="' + (H - 10) + '" text-anchor="middle" font-size="12" fill="#667085">' + b + '</text>';
+        });
+        seri.forEach(function (s) {
+            var d = s.nilai.map(function (v, i) { return (i ? 'L' : 'M') + x(i) + ' ' + y(v); }).join(' ');
+            svg += '<path d="' + d + '" fill="none" stroke="' + s.warna + '" stroke-width="2.5" stroke-linejoin="round"/>';
+            s.nilai.forEach(function (v, i) {
+                svg += '<circle cx="' + x(i) + '" cy="' + y(v) + '" r="3.5" fill="#fff" stroke="' + s.warna + '" stroke-width="2">'
+                     + '<title>' + s.nama + ' ' + BULAN_PANJANG[i] + ': ' + n(v) + ' pcs</title></circle>';
+                if (v > 0) svg += '<text x="' + x(i) + '" y="' + (y(v) - 9) + '" text-anchor="middle" font-size="10" fill="#475467">'
+                                + n(v) + '</text>';
+            });
+        });
+        svg += '</svg>';
+        wadah.innerHTML = '<div style="text-align:center;margin-bottom:6px">' + seri.map(function (s) {
+            return '<span class="lg"><i style="border-color:' + s.warna + ';background:' + s.warna + '22"></i>' + s.nama + '</span>';
+        }).join('') + '</div>' + svg;
     }
 
-    function muat(paksa) {
-        if (sedangMuat) { antri = !!paksa || !!antri; return; }   // dijalankan lagi setelah yang ini selesai
-        if (!fDari.value || !fSampai.value) { pesan('Isi tanggal dari dan sampai.', true); return; }
-        sedangMuat = true;
-        pesan('Memuat…', false);
-        var p = param();
-        if (paksa) p.set('muatUlang', 'true');
-        fetch('/api/vendordo?' + p.toString(), { headers: { 'Accept': 'application/json' } })
-            .then(function (r) {
-                if (r.status === 401) { keLogin(); return new Promise(function () {}); }
-                return r.json();
-            })
-            .then(function (j) {
-                sedangMuat = false;
-                if (antri !== null) { var p2 = antri; antri = null; muat(p2); return; }
-                if (j.error) { pesan(j.error + (j.rinci ? ' (' + j.rinci + ')' : ''), true); return; }
-                semua = j.data || [];
-                $('vdWaktu').textContent = String(j.meta.waktuAmbil).replace('T', ' ').substring(0, 16);
-                pesan(semua.length ? '' : 'Tidak ada Vendor DO / Return di periode ini.', false);
-                isiPilihan();
-                hlmBrand = hlmHarian = 1;
-                gambar();
-            })
-            .catch(function (e) { sedangMuat = false; pesan('Server tidak bisa dihubungi. ' + e.message, true); });
+    /* =====================================================================
+       WAREHOUSE OVERVIEW
+       baris: [tahun, bulan, jenis(0 DO / 1 retur), iLokasi, dok, qty]
+       ===================================================================== */
+    function muatOverview(paksa) {
+        if (sedangMuat) return;
+        sedangMuat = true; pesan('Memuat…');
+        ambil('/api/vendordo/overview' + (paksa ? '?muatUlang=true' : '')).then(function (j) {
+            sedangMuat = false; pesan('');
+            ov = j; waktu(j.waktuAmbil);
+            isiSelect($('vdOvLokasi'), urutTeks(j.lokasi), 'Semua Lokasi', $('vdOvLokasi').value);
+            gambarOverview();
+        }).catch(function (e) { sedangMuat = false; pesan(e.message, true); });
     }
 
-    /* ---------------- filter ---------------- */
-    function isiSelect(el, nilai, label) {
-        var lama = el.value;
-        var unik = Array.from(new Set(nilai)).sort(function (a, b) { return a.localeCompare(b, 'id'); });
-        el.innerHTML = '<option value="">Semua ' + label + '</option>'
-            + unik.map(function (v) { return '<option>' + aman(v) + '</option>'; }).join('');
-        if (unik.indexOf(lama) >= 0) el.value = lama;
-    }
-    function isiPilihan() {
-        isiSelect(fBrand,  semua.map(function (b) { return b.brand; }),  'brand');
-        isiSelect(fVendor, semua.map(function (b) { return b.vendor; }), 'vendor');
-        isiSelect(fLokasi, semua.map(function (b) { return b.lokasi; }), 'lokasi');
-    }
-    function tersaring() {
-        var br = fBrand.value, ve = fVendor.value, lo = fLokasi.value;
-        return (semua || []).filter(function (b) {
-            return (!br || b.brand === br) && (!ve || b.vendor === ve) && (!lo || b.lokasi === lo);
+    function gambarOverview() {
+        if (!ov) return;
+        var lok = $('vdOvLokasi').value, bln = Number($('vdOvBulan').value || 0);
+        var iLok = lok ? ov.lokasi.indexOf(lok) : -1;
+        var per = {};   // tahun -> {q:[do,retur], d:[do,retur], b:[[12 bulan DO],[12 bulan retur]]}
+        ov.tahun.forEach(function (t) { per[t] = { q: [0, 0], d: [0, 0], b: [new Array(12).fill(0), new Array(12).fill(0)] }; });
+        ov.baris.forEach(function (r) {
+            if (iLok >= 0 && r[3] !== iLok) return;
+            var p = per[r[0]]; if (!p) return;
+            p.b[r[2]][r[1] - 1] += r[5];
+            if (bln && r[1] !== bln) return;
+            p.q[r[2]] += r[5]; p.d[r[2]] += r[4];
+        });
+        var kartu = [['Qty Received (Masuk)', 'vd-biru', 'q', 0], ['Qty Received (Retur)', 'vd-merah', 'q', 1],
+                     ['Dokumen (Masuk)', 'vd-ungu', 'd', 0], ['Dokumen (Retur)', 'vd-oranye', 'd', 1]];
+        $('vdKartuTahun').innerHTML = kartu.map(function (k) {
+            return '<div class="vd-kt ' + k[1] + '"><h4>' + k[0] + '</h4>' + ov.tahun.map(function (t) {
+                return '<div class="baris"><span class="thn">' + t + '</span><span class="nil">' + n(per[t][k[2]][k[3]]) + '</span></div>';
+            }).join('') + '</div>';
+        }).join('');
+        var label = ' [' + (lok || 'Semua Lokasi') + ' | ' + (bln ? BULAN_PANJANG[bln - 1] : 'Semua Bulan') + ']';
+        $('vdJudulMasuk').textContent = 'Tren Qty Received per Bulan (DO Masuk)' + label;
+        $('vdJudulRetur').textContent = 'Tren Qty Received per Bulan (DO Retur)' + label;
+        [0, 1].forEach(function (j) {
+            garis($(j ? 'vdTrenRetur' : 'vdTrenMasuk'), ov.tahun.map(function (t, i) {
+                var v = per[t].b[j].slice();
+                if (bln) v = v.map(function (x, k) { return k === bln - 1 ? x : 0; });
+                return { nama: String(t), warna: WARNA_TAHUN[i % WARNA_TAHUN.length], nilai: v };
+            }));
         });
     }
 
-    /* ---------------- gambar ---------------- */
-    function gambar() {
-        if (!semua) return;
-        var d = tersaring();
-        var t = { qDo: 0, qRe: 0, dDo: 0, dRe: 0, nDo: 0, nRe: 0 };
-        d.forEach(function (b) {
-            if (b.jenis === 'RETURN') { t.qRe += b.qty; t.dRe += b.dokumen; t.nRe += b.nilai; }
-            else { t.qDo += b.qty; t.dDo += b.dokumen; t.nDo += b.nilai; }
+    /* =====================================================================
+       BRAND
+       baris: [bulan, jenis, iBrand, iLokasi, iKategori, dok, qty, nilai]
+       ===================================================================== */
+    function muatBrand(paksa) {
+        if (sedangMuat) return;
+        var t = $('vdBrTahun').value;
+        sedangMuat = true; pesan('Memuat data brand ' + t + '…');
+        ambil('/api/vendordo/brand?tahun=' + encodeURIComponent(t) + (paksa ? '&muatUlang=true' : '')).then(function (j) {
+            sedangMuat = false; pesan('');
+            br = j; waktu(j.waktuAmbil);
+            isiSelect($('vdBrLokasi'), urutTeks(j.lokasi), 'Semua Lokasi', $('vdBrLokasi').value);
+            isiSelect($('vdBrKategori'), urutTeks(j.kategori), 'Semua Kategori', $('vdBrKategori').value);
+            gambarBrand();
+        }).catch(function (e) { sedangMuat = false; pesan(e.message, true); });
+    }
+
+    function hitungBrand() {
+        var lok = $('vdBrLokasi').value, kat = $('vdBrKategori').value, bln = Number($('vdBrBulan').value || 0);
+        var iLok = lok ? br.lokasi.indexOf(lok) : -1, iKat = kat ? br.kategori.indexOf(kat) : -1;
+        var m = {};
+        br.baris.forEach(function (r) {
+            if (bln && r[0] !== bln) return;
+            if (iLok >= 0 && r[3] !== iLok) return;
+            if (iKat >= 0 && r[4] !== iKat) return;
+            var b = m[r[2]] || (m[r[2]] = { nama: br.brand[r[2]], qty: 0, dok: 0, retur: 0, dokRetur: 0 });
+            if (r[1] === 1) { b.retur += r[6]; b.dokRetur += r[5]; } else { b.qty += r[6]; b.dok += r[5]; }
         });
-        var kpi = [
-            ['Qty DO', n(t.qDo), true], ['Qty Return', n(t.qRe), true], ['% Return', pct(t.qRe, t.qDo)],
-            ['Jumlah DO', n(t.dDo)], ['Jumlah Return', n(t.dRe)], ['Nilai DO (harga jual)', rpJelas(t.nDo), false, G.rupiah(t.nDo)]
+        return Object.keys(m).map(function (k) { return m[k]; });
+    }
+
+    function gambarBrand() {
+        if (!br) return;
+        var semua = hitungBrand();
+        var aktif = semua.filter(function (b) { return b.qty > 0; });
+        var tq = 0, td = 0, tr = 0;
+        semua.forEach(function (b) { tq += b.qty; td += b.dok; tr += b.retur; });
+        var kartu = [
+            ['b1', 'Total Volume', n(tq) + ' PCS', 'Total unit produk masuk'],
+            ['b2', 'Jumlah DO Masuk', n(td) + ' DO', 'DO tervalidasi'],
+            ['b3', 'Brand Aktif', n(aktif.length), 'Mitra dengan DO masuk'],
+            ['b4', 'Total Retur', n(tr) + ' PCS', pct(tr, tq) + ' dari volume masuk']
         ];
-        $('kpiVd').innerHTML = kpi.map(function (k, i) {
-            return '<div class="kpi' + (k[2] ? ' kpi-utama' : '') + ' masuk" style="--tunda:' + (i * 45) + 'ms">'
-                 + '<span class="kpi-judul">' + k[0] + '</span><span class="kpi-angka">' + k[1] + '</span>'
-                 + (k[3] ? '<span class="kpi-rinci">' + k[3] + '</span>' : '') + '</div>';
+        $('vdKartuBrand').innerHTML = kartu.map(function (k) {
+            return '<div class="vd-kb ' + k[0] + '"><span class="jdl">' + k[1] + '</span><span class="ang">' + k[2]
+                 + '</span><span class="ket2">' + k[3] + '</span></div>';
         }).join('');
 
-        // per hari
-        var hari = {}, kunci = [];
-        var a = new Date(fDari.value + 'T00:00:00'), z = new Date(fSampai.value + 'T00:00:00');
-        for (var x = new Date(a); x <= z; x.setDate(x.getDate() + 1)) { var k = isoHari(x); hari[k] = [0, 0]; kunci.push(k); }
-        d.forEach(function (b) { if (hari[b.tanggal]) hari[b.tanggal][b.jenis === 'RETURN' ? 1 : 0] += b.qty; });
-        G.kolomTren($('chart-vd-hari'), {
-            label: kunci.map(tgl),
-            seri: [
-                { nama: 'DO',     warna: '#2563EB', nilai: kunci.map(function (k) { return hari[k][0]; }) },
-                { nama: 'Return', warna: '#DC2626', nilai: kunci.map(function (k) { return hari[k][1]; }) }
-            ],
-            total: kunci.map(function (k) { return hari[k][0]; })
-        }, { format: function (v) { return n(v) + ' pcs'; }, sumbu: G.singkat, judul: 'DO' });
+        var kunci = top === 'dok' ? 'dok' : top === 'retur' ? 'retur' : 'qty';
+        var urut = semua.filter(function (b) { return b[kunci] > 0; })
+                        .sort(function (a, b) { return b[kunci] - a[kunci] || a.nama.localeCompare(b.nama, 'id'); });
+        var judul = { qty: 'Volume Quantity (PCS)', dok: 'Jumlah DO Masuk', retur: 'Volume Retur (PCS)' }[kunci];
+        $('vdJudulTop').textContent = 'Top 30 Brand Berdasarkan ' + judul;
+        G.batang($('vdTopChart'), urut.slice(0, 30).map(function (b) {
+            return { label: aman(b.nama.toUpperCase()), nilai: b[kunci], b: b };
+        }), {
+            warna: kunci === 'retur' ? '#EF4444' : kunci === 'dok' ? '#F59E0B' : '#2563EB',
+            format: function (x) { return n(x.nilai) + (kunci === 'dok' ? ' DO' : ' PCS'); },
+            tip: function (x) {
+                return '<b>' + x.label + '</b><br>DO masuk: ' + n(x.b.qty) + ' pcs (' + n(x.b.dok) + ' DO)'
+                     + '<br>Retur: ' + n(x.b.retur) + ' pcs (' + pct(x.b.retur, x.b.qty) + ')';
+            }
+        });
 
-        tabelBrand(d);
-        tabelHarian(d);
+        var cari = $('vdCari').value.trim().toLowerCase();
+        var peringkat = urut.map(function (b, i) { b.no = i + 1; return b; })
+                            .filter(function (b) { return !cari || b.nama.toLowerCase().indexOf(cari) >= 0; });
+        $('vdTabelBrand').innerHTML = '<thead><tr><th>#</th><th>Nama Brand</th><th class="ka">Qty DO</th><th class="ka">Jml DO</th>'
+            + '<th class="ka">Qty Retur</th><th class="ka">% Retur</th></tr></thead><tbody>'
+            + (peringkat.length ? peringkat.map(function (b) {
+                  return '<tr><td class="no">' + b.no + '</td><td class="nm">' + aman(b.nama) + '</td><td class="ka num">'
+                       + n(b.qty) + '</td><td class="ka num">' + n(b.dok) + '</td><td class="ka num">' + n(b.retur)
+                       + '</td><td class="ka num">' + pct(b.retur, b.qty) + '</td></tr>';
+              }).join('') : '<tr><td colspan="6" class="kosong">Tidak ada data</td></tr>')
+            + '</tbody>';
     }
 
-    function halaman(el, hlm, total, ganti) {
-        var maks = Math.max(1, Math.ceil(total / PER_HLM));
-        if (maks <= 1) { el.innerHTML = ''; return; }
-        el.innerHTML = '<button class="btn btn-ghost" type="button"' + (hlm <= 1 ? ' disabled' : '') + ' data-k="-1">&lsaquo;</button>'
-            + '<span> Halaman ' + hlm + ' / ' + maks + ' </span>'
-            + '<button class="btn btn-ghost" type="button"' + (hlm >= maks ? ' disabled' : '') + ' data-k="1">&rsaquo;</button>';
-        el.querySelectorAll('button').forEach(function (b) {
-            b.onclick = function () { ganti(hlm + Number(b.getAttribute('data-k'))); };
+    /* ---------------- ganti tampilan ---------------- */
+    function pilihMode(m) {
+        mode = m;
+        document.querySelectorAll('.vd-subtab a[data-vd]').forEach(function (a) {
+            a.classList.toggle('aktif', a.getAttribute('data-vd') === m);
         });
+        $('vdOverview').classList.toggle('tersembunyi', m !== 'overview');
+        $('vdBrand').classList.toggle('tersembunyi', m !== 'brand');
+        $('vdJudul').textContent = m === 'overview' ? 'Warehouse Overview' : 'Dashboard Brand';
+        $('vdSub').firstChild.textContent = m === 'overview'
+            ? 'Perbandingan DO masuk dan DO retur per tahun. Diambil '
+            : 'Performa DO masuk dan retur per brand (mitra). Diambil ';
+        if (m === 'overview') { if (ov) gambarOverview(); else muatOverview(false); }
+        else { if (br && String(br.tahun) === $('vdBrTahun').value) gambarBrand(); else muatBrand(false); }
     }
 
-    function tabelBrand(d) {
-        var m = {};
-        d.forEach(function (b) {
-            var r = m[b.brand] || (m[b.brand] = { brand: b.brand, qtyDo: 0, qtyRe: 0, dokDo: 0, dokRe: 0, nilaiDo: 0, nilaiRe: 0 });
-            if (b.jenis === 'RETURN') { r.qtyRe += b.qty; r.dokRe += b.dokumen; r.nilaiRe += b.nilai; }
-            else { r.qtyDo += b.qty; r.dokDo += b.dokumen; r.nilaiDo += b.nilai; }
-        });
-        var baris = Object.keys(m).map(function (k) {
-            var r = m[k]; r.persen = r.qtyDo > 0 ? r.qtyRe / r.qtyDo * 100 : (r.qtyRe > 0 ? Infinity : 0); return r;
-        });
-        var u = urutBrand;
-        baris.sort(function (p, q) {
-            var a = p[u.kolom], b = q[u.kolom];
-            var h = typeof a === 'string' ? a.localeCompare(b, 'id') : a - b;
-            return u.turun ? -h : h;
-        });
-        var kol = [['brand', 'Brand'], ['dokDo', 'Jumlah DO'], ['qtyDo', 'Qty DO'], ['dokRe', 'Jumlah Return'],
-                   ['qtyRe', 'Qty Return'], ['persen', '% Return'], ['nilaiDo', 'Nilai DO'], ['nilaiRe', 'Nilai Return']];
-        var awal = (hlmBrand - 1) * PER_HLM;
-        var html = '<thead><tr>' + kol.map(function (c) {
-            return '<th data-k="' + c[0] + '" style="cursor:pointer"' + (c[0] === 'brand' ? '' : ' class="ka"') + '>'
-                 + c[1] + (u.kolom === c[0] ? (u.turun ? ' ▾' : ' ▴') : '') + '</th>';
-        }).join('') + '</tr></thead><tbody>';
-        html += baris.slice(awal, awal + PER_HLM).map(function (r) {
-            return '<tr><td>' + aman(r.brand) + '</td><td class="ka num">' + n(r.dokDo) + '</td><td class="ka num">' + n(r.qtyDo)
-                 + '</td><td class="ka num">' + n(r.dokRe) + '</td><td class="ka num">' + n(r.qtyRe)
-                 + '</td><td class="ka num">' + pct(r.qtyRe, r.qtyDo) + '</td><td class="ka num">' + G.rupiah(r.nilaiDo)
-                 + '</td><td class="ka num">' + G.rupiah(r.nilaiRe) + '</td></tr>';
-        }).join('') + '</tbody>';
-        var tb = $('tabelVdBrand');
-        tb.innerHTML = baris.length ? html : '<tbody><tr><td class="kosong">Tidak ada data</td></tr></tbody>';
-        tb.querySelectorAll('th').forEach(function (th) {
-            th.onclick = function () {
-                var k = th.getAttribute('data-k');
-                urutBrand = { kolom: k, turun: urutBrand.kolom === k ? !urutBrand.turun : k !== 'brand' };
-                hlmBrand = 1; tabelBrand(d);
-            };
-        });
-        halaman($('halamanVdBrand'), hlmBrand, baris.length, function (h) { hlmBrand = h; tabelBrand(d); });
-    }
-
-    function tabelHarian(d) {
-        var urut = d.slice().sort(function (p, q) {
-            return q.tanggal.localeCompare(p.tanggal) || p.brand.localeCompare(q.brand, 'id');
-        });
-        var awal = (hlmHarian - 1) * PER_HLM;
-        var html = '<thead><tr><th>Tanggal</th><th>Jenis</th><th>Brand</th><th>Vendor</th><th>Lokasi</th>'
-                 + '<th class="ka">Jumlah</th><th class="ka">Qty</th><th class="ka">Nilai</th></tr></thead><tbody>'
-                 + urut.slice(awal, awal + PER_HLM).map(function (b) {
-                       return '<tr><td>' + tgl(b.tanggal) + '</td><td>' + (b.jenis === 'RETURN' ? 'Return' : 'DO') + '</td><td>'
-                            + aman(b.brand) + '</td><td>' + aman(b.vendor) + '</td><td>' + aman(b.lokasi) + '</td><td class="ka num">'
-                            + n(b.dokumen) + '</td><td class="ka num">' + n(b.qty) + '</td><td class="ka num">' + G.rupiah(b.nilai) + '</td></tr>';
-                   }).join('') + '</tbody>';
-        $('tabelVdHarian').innerHTML = urut.length ? html : '<tbody><tr><td class="kosong">Tidak ada data</td></tr></tbody>';
-        halaman($('halamanVdHarian'), hlmHarian, urut.length, function (h) { hlmHarian = h; tabelHarian(d); });
-    }
-
-    /* ---------------- export ---------------- */
     function exportExcel() {
-        var p = param();
-        if (fBrand.value)  p.set('brand', fBrand.value);
-        if (fVendor.value) p.set('vendor', fVendor.value);
-        if (fLokasi.value) p.set('lokasi', fLokasi.value);
+        var p = new URLSearchParams();
+        if (mode === 'brand') {
+            p.set('tahun', $('vdBrTahun').value);
+            if ($('vdBrLokasi').value) p.set('lokasi', $('vdBrLokasi').value);
+            if ($('vdBrKategori').value) p.set('kategori', $('vdBrKategori').value);
+            if ($('vdBrBulan').value) p.set('bulan', $('vdBrBulan').value);
+        } else {
+            p.set('tahun', String(new Date().getFullYear()));
+            if ($('vdOvBulan').value) p.set('bulan', $('vdOvBulan').value);
+            if ($('vdOvLokasi').value) p.set('lokasi', $('vdOvLokasi').value);
+        }
         window.location.href = '/api/vendordo/export?' + p.toString();
     }
 
-    /* ---------------- bagian milik POS disembunyikan di tab ini ---------------- */
+    /* ---------------- isi awal filter ---------------- */
+    (function awal() {
+        var bln = BULAN_PANJANG.map(function (b, i) { return [String(i + 1), b]; });
+        isiSelect($('vdOvBulan'), bln, 'Semua Bulan');
+        isiSelect($('vdBrBulan'), bln, 'Semua Bulan');
+        var kini = new Date().getFullYear(), th = [];
+        for (var t = kini; t >= 2025; t--) th.push([String(t), 'Tahun ' + t]);
+        isiSelect($('vdBrTahun'), th, null, String(kini));
+    })();
+
+    /* ---------------- filter POS disembunyikan di tab ini ---------------- */
     function aturMilikPos() {
-        if (panel.classList.contains('tersembunyi')) return;   // tab lain yang mengatur
+        if (panel.classList.contains('tersembunyi')) return;
         milikPos.forEach(function (el) { if (el) el.classList.add('tersembunyi'); });
     }
     if (window.MutationObserver) {
         new MutationObserver(function () {
-            if (!panel.classList.contains('tersembunyi')) {
-                aturMilikPos();
-                if (!semua && !sedangMuat) muat(false); else gambar();
-            }
+            if (!panel.classList.contains('tersembunyi')) { aturMilikPos(); pilihMode(mode); }
         }).observe(panel, { attributes: true, attributeFilter: ['class'] });
     }
 
     /* ---------------- pemicu ---------------- */
-    $('vdMuatUlang').addEventListener('click', function () { muat(true); });
-    $('vdExport').addEventListener('click', exportExcel);
-    [fDari, fSampai].forEach(function (el) {
-        el.addEventListener('change', function () {
-            clearTimeout(jedaTgl);
-            jedaTgl = setTimeout(function () { muat(false); }, 500);   // tunggu kalau dua tanggal diganti berurutan
+    document.querySelectorAll('.vd-subtab a[data-vd]').forEach(function (a) {
+        a.addEventListener('click', function (e) { e.preventDefault(); pilihMode(a.getAttribute('data-vd')); });
+    });
+    document.querySelectorAll('#vdTopTab a').forEach(function (a) {
+        a.addEventListener('click', function (e) {
+            e.preventDefault();
+            top = a.getAttribute('data-top');
+            document.querySelectorAll('#vdTopTab a').forEach(function (x) { x.classList.toggle('aktif', x === a); });
+            gambarBrand();
         });
     });
-    [fBrand, fVendor, fLokasi].forEach(function (el) {
-        el.addEventListener('change', function () { hlmBrand = hlmHarian = 1; gambar(); });
-    });
-    if (!panel.classList.contains('tersembunyi')) { aturMilikPos(); setTimeout(function () { muat(false); }, 300); }
+    $('vdSinkron').addEventListener('click', function () { if (mode === 'overview') muatOverview(true); else muatBrand(true); });
+    $('vdExport').addEventListener('click', exportExcel);
+    ['vdOvLokasi', 'vdOvBulan'].forEach(function (id) { $(id).addEventListener('change', gambarOverview); });
+    ['vdBrLokasi', 'vdBrKategori', 'vdBrBulan'].forEach(function (id) { $(id).addEventListener('change', gambarBrand); });
+    $('vdBrTahun').addEventListener('change', function () { muatBrand(false); });
+    $('vdCari').addEventListener('input', gambarBrand);
+    if (!panel.classList.contains('tersembunyi')) { aturMilikPos(); setTimeout(function () { pilihMode(mode); }, 300); }
 })();
