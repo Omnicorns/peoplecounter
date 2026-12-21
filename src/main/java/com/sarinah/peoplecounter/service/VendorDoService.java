@@ -15,45 +15,37 @@ import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Vendor DO (barang masuk dari vendor) dan Vendor DO Return (barang dikembalikan
- * ke vendor), harian per brand, vendor, dan lokasi. Sumber: salinan Odoo di
- * SARINAH_ODOO (stock_picking + stock_move yang sudah done).
+ * Vendor DO (barang masuk dari vendor) dan DO Retur (barang dikembalikan ke vendor).
+ * Sumber: salinan Odoo di SARINAH_ODOO, dokumen stock_picking yang sudah done.
  *
- * Jenis dokumen dikenali dari lokasi vendor (stock_location.usage = 'supplier'),
- * bukan dari nama operation type (di Odoo namanya Receipts, RMA Receipts, dst):
- *   asal  = lokasi vendor  -> DO      (barang masuk dari vendor)
- *   tujuan = lokasi vendor -> RETURN  (barang dikembalikan ke vendor)
- * Lokasi yang ditampilkan: DO = lokasi tujuan, Return = lokasi asal.
+ * DO / Retur dikenali dari lokasi vendor (stock_location.usage = 'supplier'):
+ *   asal = lokasi vendor -> DO,   tujuan = lokasi vendor -> RETUR.
+ * Brand = mitra/vendor di dokumen (commercial partner), seperti di laporan gudang.
+ * Lokasi = gudang/gerai Sarinah: DO = lokasi tujuan, Retur = lokasi asal.
+ *
+ * Data dikirim ringkas (per bulan) dan dalam bentuk larik + kamus supaya kecil:
+ *   overview : per tahun, bulan, jenis, lokasi       (semua tahun sejak vendordo.tahun-awal)
+ *   brand    : per bulan, jenis, brand, lokasi, kategori (satu tahun)
  */
 @Service
 public class VendorDoService {
 
-    public static final int MAKS_HARI = 92;
-
-    public record Baris(LocalDate tanggal, String jenis, String brand, String vendor, String lokasi,
-                        long dokumen, double qty, double nilai) { }
-
-    public record Hasil(LocalDate dari, LocalDate sampai, LocalDateTime waktuAmbil, List<Baris> data) { }
-
-    private record Simpan(Hasil hasil, long kapan) { }
-
-    private static final String SQL = """
-        SELECT tanggal, jenis, brand, vendor, lokasi,
-               COUNT(DISTINCT picking_id) AS dokumen, SUM(qty) AS qty, SUM(nilai) AS nilai
-        FROM (
-            SELECT CAST(DATEADD(HOUR, 7, pk.date_done) AS date) AS tanggal,
-                   CASE WHEN ld.usage = 'supplier' THEN 'RETURN' ELSE 'DO' END AS jenis,
-                   ISNULL(NULLIF(LTRIM(RTRIM(b.name)), ''), '(Tanpa brand)') AS brand,
-                   ISNULL(NULLIF(LTRIM(RTRIM(COALESCE(pc.name, p.name, mpc.name, mp.name))), ''), '(Tanpa vendor)') AS vendor,
+    /** Baris dasar: satu stock move pada dokumen DO / Retur yang sudah done. */
+    private static final String DASAR = """
+            SELECT YEAR(DATEADD(HOUR, 7, pk.date_done))  AS tahun,
+                   MONTH(DATEADD(HOUR, 7, pk.date_done)) AS bulan,
+                   CASE WHEN ld.usage = 'supplier' THEN 1 ELSE 0 END AS jenis,
+                   ISNULL(NULLIF(LTRIM(RTRIM(COALESCE(pc.name, p.name, mpc.name, mp.name))), ''), '(Tanpa vendor)') AS brand,
                    ISNULL(CASE WHEN ld.usage = 'supplier' THEN ls.complete_name ELSE ld.complete_name END, '-') AS lokasi,
+                   ISNULL(NULLIF(LEFT(c.complete_name, CHARINDEX(' / ', c.complete_name + ' / ') - 1), ''), '(Tanpa kategori)') AS kategori,
                    pk.id AS picking_id,
                    ISNULL(sm.product_uom_qty, 0) AS qty,
                    ISNULL(sm.product_uom_qty, 0) * ISNULL(pt.list_price, 0) AS nilai
             FROM SARINAH_ODOO.dbo.vw_Stock_Picking pk
-            JOIN SARINAH_ODOO.dbo.vw_Stock_Move sm       ON sm.picking_id = pk.id AND sm.state = 'done'
+            JOIN SARINAH_ODOO.dbo.vw_Stock_Move sm            ON sm.picking_id = pk.id AND sm.state = 'done'
             LEFT JOIN SARINAH_ODOO.dbo.vw_Product_Product pp  ON pp.id = sm.product_id
             LEFT JOIN SARINAH_ODOO.dbo.vw_Product_Template pt ON pt.id = pp.product_tmpl_id
-            LEFT JOIN SARINAH_ODOO.dbo.vw_Product_Brand b     ON b.id = COALESCE(pp.brand_id, pt.brand_id)
+            LEFT JOIN SARINAH_ODOO.dbo.vw_product_category c  ON c.id = pt.categ_id
             LEFT JOIN SARINAH_ODOO.dbo.vw_Res_Partner p       ON p.id = pk.partner_id
             LEFT JOIN SARINAH_ODOO.dbo.vw_Res_Partner pc      ON pc.id = p.commercial_partner_id
             LEFT JOIN SARINAH_ODOO.dbo.vw_Res_Partner mp      ON mp.id = COALESCE(sm.partner_id, sm.restrict_partner_id)
@@ -61,88 +53,125 @@ public class VendorDoService {
             LEFT JOIN SARINAH_ODOO.dbo.stock_location ls      ON ls.id = pk.location_id
             LEFT JOIN SARINAH_ODOO.dbo.stock_location ld      ON ld.id = pk.location_dest_id
             WHERE pk.state = 'done'
+              AND pk.date_done >= :dariUtc AND pk.date_done < :sampaiUtc
               AND (   (ls.usage = 'supplier' AND ISNULL(ld.usage, '') <> 'supplier')
                    OR (ld.usage = 'supplier' AND ISNULL(ls.usage, '') <> 'supplier'))
-              AND pk.date_done >= :dariUtc AND pk.date_done < :sampaiUtc
-        ) x
-        GROUP BY tanggal, jenis, brand, vendor, lokasi
-        """;
+            """;
+
+    private static final String SQL_OVERVIEW = "SELECT tahun, bulan, jenis, lokasi, COUNT(DISTINCT picking_id) AS dok, SUM(qty) AS qty FROM ("
+            + DASAR + ") x GROUP BY tahun, bulan, jenis, lokasi";
+
+    private static final String SQL_BRAND = "SELECT bulan, jenis, brand, lokasi, kategori, COUNT(DISTINCT picking_id) AS dok,"
+            + " SUM(qty) AS qty, SUM(nilai) AS nilai FROM (" + DASAR + ") x GROUP BY bulan, jenis, brand, lokasi, kategori";
 
     private final NamedParameterJdbcTemplate jdbc;
+    private final int tahunAwal;
     private final long umurCacheMs;
+    private record Simpan(Map<String, Object> isi, long kapan) { }
     private final Map<String, Simpan> cache = new ConcurrentHashMap<>();
 
     public VendorDoService(@Qualifier("jdbcSqlServer") NamedParameterJdbcTemplate jdbc,
-                           @Value("${vendordo.cache-menit:10}") long cacheMenit) {
+                           @Value("${vendordo.tahun-awal:2025}") int tahunAwal,
+                           @Value("${vendordo.cache-menit:15}") long cacheMenit) {
         this.jdbc = jdbc;
+        this.tahunAwal = tahunAwal;
         this.umurCacheMs = Math.max(0, cacheMenit) * 60_000L;
     }
 
-    public Hasil ambil(LocalDate dari, LocalDate sampai, boolean muatUlang) {
-        String kunci = dari + "|" + sampai;
+    public int tahunAwal() { return tahunAwal; }
+
+    private static MapSqlParameterSource rentang(int dari, int sampai) {
+        return new MapSqlParameterSource()
+                .addValue("dariUtc", Timestamp.valueOf(LocalDate.of(dari, 1, 1).atStartOfDay().minusHours(7)))
+                .addValue("sampaiUtc", Timestamp.valueOf(LocalDate.of(sampai + 1, 1, 1).atStartOfDay().minusHours(7)));
+    }
+
+    private Map<String, Object> dariCache(String kunci, boolean muatUlang, java.util.function.Supplier<Map<String, Object>> buat) {
         Simpan s = cache.get(kunci);
-        if (!muatUlang && s != null && System.currentTimeMillis() - s.kapan() < umurCacheMs) return s.hasil();
-
-        MapSqlParameterSource p = new MapSqlParameterSource()
-                .addValue("dariUtc", Timestamp.valueOf(dari.atStartOfDay().minusHours(7)))
-                .addValue("sampaiUtc", Timestamp.valueOf(sampai.plusDays(1).atStartOfDay().minusHours(7)));
-        List<Baris> data = jdbc.query(SQL, p, (rs, i) -> new Baris(
-                rs.getDate("tanggal").toLocalDate(), rs.getString("jenis"), rs.getString("brand"),
-                rs.getString("vendor"), rs.getString("lokasi"), rs.getLong("dokumen"),
-                rs.getDouble("qty"), rs.getDouble("nilai")));
-        data = new ArrayList<>(data);
-        data.sort(Comparator.comparing(Baris::tanggal).thenComparing(Baris::brand)
-                .thenComparing(Baris::vendor).thenComparing(Baris::lokasi).thenComparing(Baris::jenis));
-        Hasil h = new Hasil(dari, sampai, LocalDateTime.now(), List.copyOf(data));
-        if (cache.size() > 50) cache.clear();
-        cache.put(kunci, new Simpan(h, System.currentTimeMillis()));
-        return h;
+        if (!muatUlang && s != null && System.currentTimeMillis() - s.kapan() < umurCacheMs) return s.isi();
+        Map<String, Object> isi = buat.get();
+        cache.put(kunci, new Simpan(isi, System.currentTimeMillis()));
+        return isi;
     }
 
-    /** Filter teks persis (kosong = semua). */
-    public static List<Baris> saring(List<Baris> data, String brand, String vendor, String lokasi) {
-        return data.stream()
-                .filter(b -> kosong(brand) || b.brand().equals(brand))
-                .filter(b -> kosong(vendor) || b.vendor().equals(vendor))
-                .filter(b -> kosong(lokasi) || b.lokasi().equals(lokasi))
-                .toList();
+    /** Kamus teks -> indeks, supaya tiap baris cukup membawa angka. */
+    private static final class Kamus {
+        final List<String> isi = new ArrayList<>();
+        final Map<String, Integer> idx = new HashMap<>();
+        int id(String s) { return idx.computeIfAbsent(s, k -> { isi.add(k); return isi.size() - 1; }); }
     }
 
-    private static boolean kosong(String s) { return s == null || s.isBlank(); }
+    /** Semua tahun sejak tahun-awal s.d. tahun ini: baris [tahun, bulan, jenis, iLokasi, dok, qty]. */
+    public Map<String, Object> overview(boolean muatUlang) {
+        int kini = LocalDate.now().getYear();
+        return dariCache("overview", muatUlang, () -> {
+            Kamus lok = new Kamus();
+            List<Object[]> baris = jdbc.query(SQL_OVERVIEW, rentang(tahunAwal, kini), (rs, i) -> new Object[] {
+                    rs.getInt("tahun"), rs.getInt("bulan"), rs.getInt("jenis"), lok.id(rs.getString("lokasi")),
+                    rs.getLong("dok"), Math.round(rs.getDouble("qty")) });
+            List<Integer> tahun = new ArrayList<>();
+            for (int t = tahunAwal; t <= kini; t++) tahun.add(t);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("tahun", tahun);
+            m.put("lokasi", lok.isi);
+            m.put("baris", baris);
+            m.put("waktuAmbil", LocalDateTime.now().toString());
+            return m;
+        });
+    }
 
-    /** Excel: ringkasan per brand + rincian harian. */
-    public void export(Hasil h, List<Baris> data, OutputStream keluar) throws IOException {
-        Map<String, double[]> perBrand = new TreeMap<>();   // qtyDO, qtyRet, nilaiDO, nilaiRet, dokDO, dokRet
-        for (Baris b : data) {
-            double[] v = perBrand.computeIfAbsent(b.brand(), k -> new double[6]);
-            int j = "RETURN".equals(b.jenis()) ? 1 : 0;
-            v[j] += b.qty(); v[2 + j] += b.nilai(); v[4 + j] += b.dokumen();
+    /** Satu tahun: baris [bulan, jenis, iBrand, iLokasi, iKategori, dok, qty, nilai]. */
+    public Map<String, Object> brand(int tahun, boolean muatUlang) {
+        return dariCache("brand-" + tahun, muatUlang, () -> {
+            Kamus br = new Kamus(), lok = new Kamus(), kat = new Kamus();
+            List<Object[]> baris = jdbc.query(SQL_BRAND, rentang(tahun, tahun), (rs, i) -> new Object[] {
+                    rs.getInt("bulan"), rs.getInt("jenis"), br.id(rs.getString("brand")), lok.id(rs.getString("lokasi")),
+                    kat.id(rs.getString("kategori")), rs.getLong("dok"), Math.round(rs.getDouble("qty")),
+                    Math.round(rs.getDouble("nilai")) });
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("tahun", tahun);
+            m.put("brand", br.isi);
+            m.put("lokasi", lok.isi);
+            m.put("kategori", kat.isi);
+            m.put("baris", baris);
+            m.put("waktuAmbil", LocalDateTime.now().toString());
+            return m;
+        });
+    }
+
+    /** Excel peringkat brand untuk satu tahun, mengikuti filter (kosong / 0 = semua). */
+    @SuppressWarnings("unchecked")
+    public void export(int tahun, String lokasi, String kategori, int bulan, OutputStream keluar) throws IOException {
+        Map<String, Object> d = brand(tahun, false);
+        List<String> br = (List<String>) d.get("brand"), lok = (List<String>) d.get("lokasi"), kat = (List<String>) d.get("kategori");
+        Map<String, double[]> per = new TreeMap<>();   // qtyDO, qtyRetur, dokDO, dokRetur, nilaiDO
+        for (Object[] b : (List<Object[]>) d.get("baris")) {
+            if (bulan > 0 && (int) b[0] != bulan) continue;
+            if (lokasi != null && !lokasi.isBlank() && !lok.get((int) b[3]).equals(lokasi)) continue;
+            if (kategori != null && !kategori.isBlank() && !kat.get((int) b[4]).equals(kategori)) continue;
+            double[] v = per.computeIfAbsent(br.get((int) b[2]), k -> new double[5]);
+            int j = (int) b[1];
+            v[j] += (long) b[6]; v[2 + j] += (long) b[5];
+            if (j == 0) v[4] += (long) b[7];
         }
+        List<Map.Entry<String, double[]>> urut = new ArrayList<>(per.entrySet());
+        urut.sort((a, b) -> Double.compare(b.getValue()[0], a.getValue()[0]));
         try (ExcelAliran x = new ExcelAliran(keluar)) {
-            x.sheet("Per Brand", 0, new int[] { 34, 12, 12, 14, 14, 12, 18, 18 }, 3);
-            x.baris().teks("Vendor DO & Return per brand, " + h.dari() + " s.d. " + h.sampai(), ExcelAliran.JUDUL).selesai();
+            x.sheet("Peringkat Brand", 0, new int[] { 6, 40, 14, 12, 14, 12, 11, 18 }, 4);
+            x.baris().teks("Vendor DO & Retur per brand, tahun " + tahun
+                    + (bulan > 0 ? ", bulan " + bulan : "") + (lokasi == null || lokasi.isBlank() ? "" : ", " + lokasi)
+                    + (kategori == null || kategori.isBlank() ? "" : ", " + kategori), ExcelAliran.JUDUL).selesai();
+            x.baris().teks("Brand = mitra/vendor di dokumen. % Retur = qty retur / qty DO masuk.", ExcelAliran.MIRING).selesai();
             x.baris().selesai();
-            x.baris().teks("Brand", ExcelAliran.JUDUL).teks("Jumlah DO", ExcelAliran.JUDUL).teks("Jumlah Return", ExcelAliran.JUDUL)
-             .teks("Qty DO", ExcelAliran.JUDUL).teks("Qty Return", ExcelAliran.JUDUL).teks("% Return", ExcelAliran.JUDUL)
-             .teks("Nilai DO", ExcelAliran.JUDUL).teks("Nilai Return", ExcelAliran.JUDUL).selesai();
-            for (Map.Entry<String, double[]> e : perBrand.entrySet()) {
+            x.baris().teks("#", ExcelAliran.JUDUL).teks("Brand", ExcelAliran.JUDUL).teks("Qty DO Masuk", ExcelAliran.JUDUL)
+             .teks("Jumlah DO", ExcelAliran.JUDUL).teks("Qty Retur", ExcelAliran.JUDUL).teks("Jumlah Retur", ExcelAliran.JUDUL)
+             .teks("% Retur", ExcelAliran.JUDUL).teks("Nilai DO (harga jual)", ExcelAliran.JUDUL).selesai();
+            int no = 0;
+            for (Map.Entry<String, double[]> e : urut) {
                 double[] v = e.getValue();
-                x.baris().teks(e.getKey()).angka(v[4], ExcelAliran.RIBUAN).angka(v[5], ExcelAliran.RIBUAN)
-                 .angka(v[0], ExcelAliran.RIBUAN).angka(v[1], ExcelAliran.RIBUAN)
-                 .angka(v[0] == 0 ? 0 : v[1] / v[0] * 100, ExcelAliran.DESIMAL)
-                 .angka(v[2], ExcelAliran.RIBUAN).angka(v[3], ExcelAliran.RIBUAN).selesai();
-            }
-            x.baris().selesai();
-            x.baris().teks("% Return = qty return / qty DO x 100. Nilai = qty x harga jual produk.", ExcelAliran.MIRING).selesai();
-
-            x.sheet("Harian", 1, new int[] { 12, 9, 30, 34, 34, 8, 12, 16 }, 1);
-            x.baris().teks("Tanggal", ExcelAliran.JUDUL).teks("Jenis", ExcelAliran.JUDUL).teks("Brand", ExcelAliran.JUDUL)
-             .teks("Vendor", ExcelAliran.JUDUL).teks("Lokasi", ExcelAliran.JUDUL).teks("Jumlah", ExcelAliran.JUDUL)
-             .teks("Qty", ExcelAliran.JUDUL).teks("Nilai", ExcelAliran.JUDUL).selesai();
-            for (Baris b : data) {
-                x.baris().tanggal(b.tanggal().atStartOfDay()).teks("RETURN".equals(b.jenis()) ? "Return" : "DO")
-                 .teks(b.brand()).teks(b.vendor()).teks(b.lokasi()).angka(b.dokumen(), ExcelAliran.RIBUAN)
-                 .angka(b.qty(), ExcelAliran.RIBUAN).angka(b.nilai(), ExcelAliran.RIBUAN).selesai();
+                x.baris().angka(++no, ExcelAliran.RIBUAN).teks(e.getKey()).angka(v[0], ExcelAliran.RIBUAN)
+                 .angka(v[2], ExcelAliran.RIBUAN).angka(v[1], ExcelAliran.RIBUAN).angka(v[3], ExcelAliran.RIBUAN)
+                 .angka(v[0] == 0 ? 0 : v[1] / v[0] * 100, ExcelAliran.DESIMAL).angka(v[4], ExcelAliran.RIBUAN).selesai();
             }
         }
     }

@@ -38,7 +38,7 @@ public class PenjagaSales implements HandlerInterceptor {
             "/sales", "/sales/aktif",
             "/api/dashboard",
             "/api/scantime", "/api/scantime/export",
-            "/api/vendordo", "/api/vendordo/export",
+            "/api/vendordo/**",
             "/pivot.csv", "/data.csv", "/brand.csv");
 
     private final FiturSales fitur;

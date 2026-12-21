@@ -345,49 +345,79 @@
 
         <div class="tab tersembunyi" data-panel="vendordo">
 
-            <section class="panel">
+            <section class="panel vd-kepala">
                 <div class="panel-head">
                     <div>
-                        <h2>Vendor DO &amp; Return</h2>
-                        <p class="ket">Barang masuk dari vendor (DO) dan barang dikembalikan ke vendor (Return), per hari.
-                            Diambil <span id="vdWaktu">&mdash;</span>.</p>
+                        <h2 id="vdJudul">Warehouse Overview</h2>
+                        <p class="ket" id="vdSub">Perbandingan DO masuk dan DO retur per tahun. Diambil <span id="vdWaktu">&mdash;</span>.</p>
                     </div>
                     <div class="aksi">
-                        <button class="btn btn-ghost" type="button" id="vdMuatUlang">Ambil ulang</button>
-                        <button class="btn" type="button" id="vdExport">Export Excel</button>
+                        <button class="btn btn-gelap" type="button" id="vdSinkron">&#x21bb; Sinkronkan Data</button>
+                        <button class="btn btn-ghost" type="button" id="vdExport">Export Excel</button>
                     </div>
                 </div>
-
-                <form class="filter filter-5" onsubmit="return false">
-                    <div class="f"><label>Dari</label><input type="date" id="vdDari"></div>
-                    <div class="f"><label>Sampai</label><input type="date" id="vdSampai"></div>
-                    <div class="f"><label>Brand</label><select id="vdBrand"></select></div>
-                    <div class="f"><label>Vendor</label><select id="vdVendor"></select></div>
-                    <div class="f"><label>Lokasi</label><select id="vdLokasi"></select></div>
-                </form>
-
+                <div class="vd-subtab">
+                    <a href="#" data-vd="overview" class="aktif">Warehouse Overview</a>
+                    <a href="#" data-vd="brand">Brand</a>
+                </div>
                 <p id="vdPesan" class="tersembunyi"></p>
             </section>
 
-            <section class="kpi-baris" id="kpiVd"></section>
+            <!-- ===== Warehouse Overview ===== -->
+            <div id="vdOverview">
+                <section class="panel vd-filter">
+                    <div class="vd-grid-2">
+                        <div class="f"><label>LOKASI VENDOR</label><select id="vdOvLokasi"></select></div>
+                        <div class="f"><label>BULAN (BERLAKU SEMUA TAHUN)</label><select id="vdOvBulan"></select></div>
+                    </div>
+                </section>
 
-            <section class="panel panel-tren">
-                <h2>DO dan Return per hari (qty)</h2>
-                <div id="chart-vd-hari" class="wadah-chart"></div>
-            </section>
+                <section class="vd-kartu4" id="vdKartuTahun"></section>
 
-            <section class="panel">
-                <h2>Per brand</h2>
-                <p class="ket">% Return = qty return dibagi qty DO. Klik judul kolom untuk mengurutkan.</p>
-                <div class="tabel-bungkus"><table id="tabelVdBrand"></table></div>
-                <div class="halaman" id="halamanVdBrand"></div>
-            </section>
+                <section class="panel">
+                    <h2 id="vdJudulMasuk">Tren Qty DO Masuk per Bulan</h2>
+                    <div id="vdTrenMasuk" class="vd-garis"></div>
+                </section>
+                <section class="panel">
+                    <h2 id="vdJudulRetur">Tren Qty DO Retur per Bulan</h2>
+                    <div id="vdTrenRetur" class="vd-garis"></div>
+                </section>
+            </div>
 
-            <section class="panel">
-                <h2>Rincian harian</h2>
-                <div class="tabel-bungkus"><table id="tabelVdHarian"></table></div>
-                <div class="halaman" id="halamanVdHarian"></div>
-            </section>
+            <!-- ===== Brand ===== -->
+            <div id="vdBrand" class="tersembunyi">
+                <section class="panel vd-filter">
+                    <div class="vd-grid-4">
+                        <div class="f"><label>TAHUN DATA</label><select id="vdBrTahun"></select></div>
+                        <div class="f"><label>LOKASI / CABANG</label><select id="vdBrLokasi"></select></div>
+                        <div class="f"><label>KATEGORI PRODUK</label><select id="vdBrKategori"></select></div>
+                        <div class="f"><label>PERIODE BULAN</label><select id="vdBrBulan"></select></div>
+                    </div>
+                </section>
+
+                <section class="vd-kartu4" id="vdKartuBrand"></section>
+
+                <section class="panel">
+                    <div class="vd-toprow">
+                        <div class="vd-subtab vd-subtab-kecil" id="vdTopTab">
+                            <a href="#" data-top="qty" class="aktif">Top 30 by Volume (PCS)</a>
+                            <a href="#" data-top="dok">Top 30 by Jumlah DO</a>
+                            <a href="#" data-top="retur">Top 30 by Retur (PCS)</a>
+                        </div>
+                        <input type="search" id="vdCari" class="vd-cari" placeholder="Cari nama brand...">
+                    </div>
+                    <div class="vd-grid-brand">
+                        <div>
+                            <h3 class="vd-h3" id="vdJudulTop">Top 30 Brand Berdasarkan Volume Quantity</h3>
+                            <div id="vdTopChart" class="bar-chart"></div>
+                        </div>
+                        <div>
+                            <h3 class="vd-h3">Peringkat Brand</h3>
+                            <div class="vd-tabel"><table id="vdTabelBrand"></table></div>
+                        </div>
+                    </div>
+                </section>
+            </div>
         </div>
 
 <!--        <footer>-->
