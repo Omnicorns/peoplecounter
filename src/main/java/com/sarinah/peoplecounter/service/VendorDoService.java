@@ -122,7 +122,7 @@ public class VendorDoService {
             x.sheet("Per Brand", 0, new int[] { 34, 12, 12, 14, 14, 12, 18, 18 }, 3);
             x.baris().teks("Vendor DO & Return per brand, " + h.dari() + " s.d. " + h.sampai(), ExcelAliran.JUDUL).selesai();
             x.baris().selesai();
-            x.baris().teks("Brand", ExcelAliran.JUDUL).teks("Dok DO", ExcelAliran.JUDUL).teks("Dok Return", ExcelAliran.JUDUL)
+            x.baris().teks("Brand", ExcelAliran.JUDUL).teks("Jumlah DO", ExcelAliran.JUDUL).teks("Jumlah Return", ExcelAliran.JUDUL)
              .teks("Qty DO", ExcelAliran.JUDUL).teks("Qty Return", ExcelAliran.JUDUL).teks("% Return", ExcelAliran.JUDUL)
              .teks("Nilai DO", ExcelAliran.JUDUL).teks("Nilai Return", ExcelAliran.JUDUL).selesai();
             for (Map.Entry<String, double[]> e : perBrand.entrySet()) {
@@ -137,7 +137,7 @@ public class VendorDoService {
 
             x.sheet("Harian", 1, new int[] { 12, 9, 30, 34, 34, 8, 12, 16 }, 1);
             x.baris().teks("Tanggal", ExcelAliran.JUDUL).teks("Jenis", ExcelAliran.JUDUL).teks("Brand", ExcelAliran.JUDUL)
-             .teks("Vendor", ExcelAliran.JUDUL).teks("Lokasi", ExcelAliran.JUDUL).teks("Dok", ExcelAliran.JUDUL)
+             .teks("Vendor", ExcelAliran.JUDUL).teks("Lokasi", ExcelAliran.JUDUL).teks("Jumlah", ExcelAliran.JUDUL)
              .teks("Qty", ExcelAliran.JUDUL).teks("Nilai", ExcelAliran.JUDUL).selesai();
             for (Baris b : data) {
                 x.baris().tanggal(b.tanggal().atStartOfDay()).teks("RETURN".equals(b.jenis()) ? "Return" : "DO")

@@ -115,7 +115,7 @@
         });
         var kpi = [
             ['Qty DO', n(t.qDo), true], ['Qty Return', n(t.qRe), true], ['% Return', pct(t.qRe, t.qDo)],
-            ['Dokumen DO', n(t.dDo)], ['Dokumen Return', n(t.dRe)], ['Nilai DO (harga jual)', G.rupiah(t.nDo)]
+            ['Jumlah DO', n(t.dDo)], ['Jumlah Return', n(t.dRe)], ['Nilai DO (harga jual)', G.rupiah(t.nDo)]
         ];
         $('kpiVd').innerHTML = kpi.map(function (k, i) {
             return '<div class="kpi' + (k[2] ? ' kpi-utama' : '') + ' masuk" style="--tunda:' + (i * 45) + 'ms">'
@@ -167,7 +167,7 @@
             var h = typeof a === 'string' ? a.localeCompare(b, 'id') : a - b;
             return u.turun ? -h : h;
         });
-        var kol = [['brand', 'Brand'], ['dokDo', 'Dok DO'], ['qtyDo', 'Qty DO'], ['dokRe', 'Dok Return'],
+        var kol = [['brand', 'Brand'], ['dokDo', 'Jumlah DO'], ['qtyDo', 'Qty DO'], ['dokRe', 'Jumlah Return'],
                    ['qtyRe', 'Qty Return'], ['persen', '% Return'], ['nilaiDo', 'Nilai DO'], ['nilaiRe', 'Nilai Return']];
         var awal = (hlmBrand - 1) * PER_HLM;
         var html = '<thead><tr>' + kol.map(function (c) {
@@ -198,7 +198,7 @@
         });
         var awal = (hlmHarian - 1) * PER_HLM;
         var html = '<thead><tr><th>Tanggal</th><th>Jenis</th><th>Brand</th><th>Vendor</th><th>Lokasi</th>'
-                 + '<th class="ka">Dok</th><th class="ka">Qty</th><th class="ka">Nilai</th></tr></thead><tbody>'
+                 + '<th class="ka">Jumlah</th><th class="ka">Qty</th><th class="ka">Nilai</th></tr></thead><tbody>'
                  + urut.slice(awal, awal + PER_HLM).map(function (b) {
                        return '<tr><td>' + tgl(b.tanggal) + '</td><td>' + (b.jenis === 'RETURN' ? 'Return' : 'DO') + '</td><td>'
                             + aman(b.brand) + '</td><td>' + aman(b.vendor) + '</td><td>' + aman(b.lokasi) + '</td><td class="ka num">'
