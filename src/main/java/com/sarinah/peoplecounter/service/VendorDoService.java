@@ -27,7 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * Data dikirim ringkas (per bulan) dan dalam bentuk larik + kamus supaya kecil:
  *   overview : per tahun, bulan, jenis, lokasi       (semua tahun sejak vendordo.tahun-awal)
- *   brand    : per bulan, jenis, brand, lokasi, kategori (satu tahun)
+ *   brand    : per dokumen, brand, kategori (satu tahun); jumlah DO = dokumen unik
  */
 @Service
 public class VendorDoService {
@@ -66,8 +66,9 @@ public class VendorDoService {
     private static final String SQL_OVERVIEW = "SELECT tahun, bulan, jenis, lokasi, COUNT(DISTINCT picking_id) AS dok, SUM(qty) AS qty FROM ("
             + DASAR + ") x GROUP BY tahun, bulan, jenis, lokasi";
 
-    private static final String SQL_BRAND = "SELECT bulan, jenis, brand, lokasi, kategori, COUNT(DISTINCT picking_id) AS dok,"
-            + " SUM(qty) AS qty, SUM(nilai) AS nilai FROM (" + DASAR + ") x GROUP BY bulan, jenis, brand, lokasi, kategori";
+    /** Per dokumen x brand x kategori, supaya jumlah DO bisa dihitung persis (distinct) di peramban. */
+    private static final String SQL_BRAND = "SELECT picking_id, bulan, jenis, brand, lokasi, kategori,"
+            + " SUM(qty) AS qty, SUM(nilai) AS nilai FROM (" + DASAR + ") x GROUP BY picking_id, bulan, jenis, brand, lokasi, kategori";
 
     private final NamedParameterJdbcTemplate jdbc;
     private final int tahunAwal;
@@ -125,13 +126,13 @@ public class VendorDoService {
         });
     }
 
-    /** Satu tahun: baris [bulan, jenis, iBrand, iLokasi, iKategori, dok, qty, nilai]. */
+    /** Satu tahun: baris [bulan, jenis, iBrand, iLokasi, iKategori, iDokumen, qty, nilai]. */
     public Map<String, Object> brand(int tahun, boolean muatUlang) {
         return dariCache("brand-" + tahun, muatUlang, () -> {
-            Kamus br = new Kamus(), lok = new Kamus(), kat = new Kamus();
+            Kamus br = new Kamus(), lok = new Kamus(), kat = new Kamus(), dok = new Kamus();
             List<Object[]> baris = jdbc.query(SQL_BRAND, rentang(tahun, tahun), (rs, i) -> new Object[] {
                     rs.getInt("bulan"), rs.getInt("jenis"), br.id(rs.getString("brand")), lok.id(rs.getString("lokasi")),
-                    kat.id(rs.getString("kategori")), rs.getLong("dok"), Math.round(rs.getDouble("qty")),
+                    kat.id(rs.getString("kategori")), dok.id(rs.getString("picking_id")), Math.round(rs.getDouble("qty")),
                     Math.round(rs.getDouble("nilai")) });
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("tahun", tahun);
@@ -150,13 +151,15 @@ public class VendorDoService {
         Map<String, Object> d = brand(tahun, false);
         List<String> br = (List<String>) d.get("brand"), lok = (List<String>) d.get("lokasi"), kat = (List<String>) d.get("kategori");
         Map<String, double[]> per = new TreeMap<>();   // qtyDO, qtyRetur, dokDO, dokRetur, nilaiDO
+        Set<String> sudah = new HashSet<>();            // brand|jenis|dokumen yang sudah dihitung
         for (Object[] b : (List<Object[]>) d.get("baris")) {
             if (bulan > 0 && (int) b[0] != bulan) continue;
             if (lokasi != null && !lokasi.isBlank() && !lok.get((int) b[3]).equals(lokasi)) continue;
             if (kategori != null && !kategori.isBlank() && !kat.get((int) b[4]).equals(kategori)) continue;
             double[] v = per.computeIfAbsent(br.get((int) b[2]), k -> new double[5]);
             int j = (int) b[1];
-            v[j] += (long) b[6]; v[2 + j] += (long) b[5];
+            v[j] += (long) b[6];
+            if (sudah.add(b[2] + "|" + j + "|" + b[5])) v[2 + j] += 1;
             if (j == 0) v[4] += (long) b[7];
         }
         List<Map.Entry<String, double[]>> urut = new ArrayList<>(per.entrySet());
