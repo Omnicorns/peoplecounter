@@ -29,6 +29,14 @@
         });
     }
     function n(v) { return G.angka(Math.round(v || 0)); }
+    /** Rp 2,49 miliar / Rp 340,5 juta: satuan ditulis lengkap supaya jelas. */
+    function rpJelas(v) {
+        var a = Math.abs(v || 0);
+        if (a >= 1e12) return 'Rp ' + G.desimal(v / 1e12, 2) + ' triliun';
+        if (a >= 1e9)  return 'Rp ' + G.desimal(v / 1e9, 2) + ' miliar';
+        if (a >= 1e6)  return 'Rp ' + G.desimal(v / 1e6, 1) + ' juta';
+        return G.rupiah(v);
+    }
     function pct(a, b) { return b > 0 ? G.desimal(a / b * 100, 1) + '%' : '-'; }
     function tgl(iso) {   // 2026-12-01 -> 01/12
         var p = String(iso).split('-'); return p[2] + '/' + p[1];
@@ -115,12 +123,12 @@
         });
         var kpi = [
             ['Qty DO', n(t.qDo), true], ['Qty Return', n(t.qRe), true], ['% Return', pct(t.qRe, t.qDo)],
-            ['Jumlah DO', n(t.dDo)], ['Jumlah Return', n(t.dRe)], ['Nilai DO (harga jual)', 'Rp ' + G.singkat(t.nDo), false, G.rupiah(t.nDo)]
+            ['Jumlah DO', n(t.dDo)], ['Jumlah Return', n(t.dRe)], ['Nilai DO (harga jual)', rpJelas(t.nDo), false, G.rupiah(t.nDo)]
         ];
         $('kpiVd').innerHTML = kpi.map(function (k, i) {
             return '<div class="kpi' + (k[2] ? ' kpi-utama' : '') + ' masuk" style="--tunda:' + (i * 45) + 'ms">'
-                 + '<span class="kpi-judul">' + k[0] + '</span><span class="kpi-angka"' + (k[3] ? ' title="' + k[3] + '"' : '')
-                 + '>' + k[1] + '</span></div>';
+                 + '<span class="kpi-judul">' + k[0] + '</span><span class="kpi-angka">' + k[1] + '</span>'
+                 + (k[3] ? '<span class="kpi-rinci">' + k[3] + '</span>' : '') + '</div>';
         }).join('');
 
         // per hari
