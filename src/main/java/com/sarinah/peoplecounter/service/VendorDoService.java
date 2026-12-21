@@ -22,7 +22,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   vendordo.tipe-masuk=RMA Receipts          -> DO masuk
  *   vendordo.tipe-retur=RMA Delivery Orders   -> DO retur
  * (Receipts biasa = pembelian, tidak ikut.)
- * Brand = brand produk (product brand_id). Kalau kosong: vendor di dokumen ->
+ * Brand = brand produk (product_template.brand_id -> product_brand, dibaca langsung dari
+ * Odoo lewat OPENQUERY karena salinan vw_Product_Brand tidak lengkap). Kalau kosong: vendor di dokumen ->
  * partner di stock move -> pemilik produk (owner_id) -> "(Tanpa vendor)".
  * Lokasi = gudang/gerai Sarinah: DO = lokasi tujuan, Retur = lokasi asal.
  *
@@ -38,7 +39,7 @@ public class VendorDoService {
             SELECT YEAR(DATEADD(HOUR, 7, pk.date_done))  AS tahun,
                    MONTH(DATEADD(HOUR, 7, pk.date_done)) AS bulan,
                    CASE WHEN t.name = :tipeRetur THEN 1 ELSE 0 END AS jenis,
-                   ISNULL(NULLIF(LTRIM(RTRIM(COALESCE(b.name, pc.name, p.name, mpc.name, mp.name, opc.name, op.name))), ''), '(Tanpa vendor)') AS brand,
+                   ISNULL(NULLIF(LTRIM(RTRIM(COALESCE(obr.nama, b.name, opr.nama, pc.name, p.name, mpc.name, mp.name, opc.name, op.name))), ''), '(Tanpa vendor)') AS brand,
                    ISNULL(CASE WHEN t.name = :tipeRetur THEN ls.complete_name ELSE ld.complete_name END, '-') AS lokasi,
                    ISNULL(NULLIF(LEFT(c.complete_name, CHARINDEX(' / ', c.complete_name + ' / ') - 1), ''), '(Tanpa kategori)') AS kategori,
                    pk.id AS picking_id,
@@ -57,6 +58,12 @@ public class VendorDoService {
             LEFT JOIN SARINAH_ODOO.dbo.vw_Res_Partner op      ON op.id = pt.owner_id
             LEFT JOIN SARINAH_ODOO.dbo.vw_Res_Partner opc     ON opc.id = op.commercial_partner_id
             LEFT JOIN SARINAH_ODOO.dbo.vw_Product_Brand b     ON b.id = COALESCE(pp.brand_id, pt.brand_id)
+            -- Nama brand & vendor langsung dari Odoo: salinan vw_Product_Brand / vw_Res_Partner tidak lengkap.
+            LEFT JOIN OPENQUERY(ODOO, 'SELECT v.id, b.name AS nama FROM product_product v
+                                       JOIN product_template t ON t.id = v.product_tmpl_id
+                                       JOIN product_brand b ON b.id = t.brand_id') obr ON obr.id = sm.product_id
+            LEFT JOIN OPENQUERY(ODOO, 'SELECT p.id, COALESCE(c.name, p.name) AS nama FROM res_partner p
+                                       LEFT JOIN res_partner c ON c.id = p.commercial_partner_id') opr ON opr.id = pk.partner_id
             LEFT JOIN SARINAH_ODOO.dbo.stock_location ls      ON ls.id = pk.location_id
             LEFT JOIN SARINAH_ODOO.dbo.stock_location ld      ON ld.id = pk.location_dest_id
             WHERE pk.state = 'done'
