@@ -13,7 +13,7 @@
     if (!G || !panel || !tautan) return;
 
     var semua = null;          // baris dari server
-    var sedangMuat = false;
+    var sedangMuat = false, antri = null, jedaTgl = null;
     var urutBrand = { kolom: 'qtyDo', turun: true };
     var hlmBrand = 1, hlmHarian = 1, PER_HLM = 25;
 
@@ -59,7 +59,7 @@
     }
 
     function muat(paksa) {
-        if (sedangMuat) return;
+        if (sedangMuat) { antri = !!paksa || !!antri; return; }   // dijalankan lagi setelah yang ini selesai
         if (!fDari.value || !fSampai.value) { pesan('Isi tanggal dari dan sampai.', true); return; }
         sedangMuat = true;
         pesan('Memuat…', false);
@@ -72,6 +72,7 @@
             })
             .then(function (j) {
                 sedangMuat = false;
+                if (antri !== null) { var p2 = antri; antri = null; muat(p2); return; }
                 if (j.error) { pesan(j.error + (j.rinci ? ' (' + j.rinci + ')' : ''), true); return; }
                 semua = j.data || [];
                 $('vdWaktu').textContent = String(j.meta.waktuAmbil).replace('T', ' ').substring(0, 16);
@@ -114,7 +115,7 @@
         });
         var kpi = [
             ['Qty DO', n(t.qDo), true], ['Qty Return', n(t.qRe), true], ['% Return', pct(t.qRe, t.qDo)],
-            ['Dokumen DO', n(t.dDo)], ['Dokumen Return', n(t.dRe)], ['Nilai DO', G.rupiah(t.nDo)]
+            ['Dokumen DO', n(t.dDo)], ['Dokumen Return', n(t.dRe)], ['Nilai DO (harga jual)', G.rupiah(t.nDo)]
         ];
         $('kpiVd').innerHTML = kpi.map(function (k, i) {
             return '<div class="kpi' + (k[2] ? ' kpi-utama' : '') + ' masuk" style="--tunda:' + (i * 45) + 'ms">'
@@ -231,10 +232,14 @@
     }
 
     /* ---------------- pemicu ---------------- */
-    $('vdTampil').addEventListener('click', function () { muat(false); });
     $('vdMuatUlang').addEventListener('click', function () { muat(true); });
     $('vdExport').addEventListener('click', exportExcel);
-    [fDari, fSampai].forEach(function (el) { el.addEventListener('change', function () { muat(false); }); });
+    [fDari, fSampai].forEach(function (el) {
+        el.addEventListener('change', function () {
+            clearTimeout(jedaTgl);
+            jedaTgl = setTimeout(function () { muat(false); }, 500);   // tunggu kalau dua tanggal diganti berurutan
+        });
+    });
     [fBrand, fVendor, fLokasi].forEach(function (el) {
         el.addEventListener('change', function () { hlmBrand = hlmHarian = 1; gambar(); });
     });

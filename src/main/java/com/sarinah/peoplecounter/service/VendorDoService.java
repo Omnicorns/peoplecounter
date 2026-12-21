@@ -44,11 +44,11 @@ public class VendorDoService {
             SELECT CAST(DATEADD(HOUR, 7, pk.date_done) AS date) AS tanggal,
                    CASE WHEN ld.usage = 'supplier' THEN 'RETURN' ELSE 'DO' END AS jenis,
                    ISNULL(NULLIF(LTRIM(RTRIM(b.name)), ''), '(Tanpa brand)') AS brand,
-                   ISNULL(NULLIF(LTRIM(RTRIM(COALESCE(pc.name, p.name))), ''), '(Tanpa vendor)') AS vendor,
+                   ISNULL(NULLIF(LTRIM(RTRIM(COALESCE(pc.name, p.name, mpc.name, mp.name))), ''), '(Tanpa vendor)') AS vendor,
                    ISNULL(CASE WHEN ld.usage = 'supplier' THEN ls.complete_name ELSE ld.complete_name END, '-') AS lokasi,
                    pk.id AS picking_id,
                    ISNULL(sm.product_uom_qty, 0) AS qty,
-                   ISNULL(sm.product_uom_qty, 0) * ISNULL(sm.price_unit, 0) AS nilai
+                   ISNULL(sm.product_uom_qty, 0) * ISNULL(pt.list_price, 0) AS nilai
             FROM SARINAH_ODOO.dbo.vw_Stock_Picking pk
             JOIN SARINAH_ODOO.dbo.vw_Stock_Move sm       ON sm.picking_id = pk.id AND sm.state = 'done'
             LEFT JOIN SARINAH_ODOO.dbo.vw_Product_Product pp  ON pp.id = sm.product_id
@@ -56,6 +56,8 @@ public class VendorDoService {
             LEFT JOIN SARINAH_ODOO.dbo.vw_Product_Brand b     ON b.id = COALESCE(pp.brand_id, pt.brand_id)
             LEFT JOIN SARINAH_ODOO.dbo.vw_Res_Partner p       ON p.id = pk.partner_id
             LEFT JOIN SARINAH_ODOO.dbo.vw_Res_Partner pc      ON pc.id = p.commercial_partner_id
+            LEFT JOIN SARINAH_ODOO.dbo.vw_Res_Partner mp      ON mp.id = COALESCE(sm.partner_id, sm.restrict_partner_id)
+            LEFT JOIN SARINAH_ODOO.dbo.vw_Res_Partner mpc     ON mpc.id = mp.commercial_partner_id
             LEFT JOIN SARINAH_ODOO.dbo.stock_location ls      ON ls.id = pk.location_id
             LEFT JOIN SARINAH_ODOO.dbo.stock_location ld      ON ld.id = pk.location_dest_id
             WHERE pk.state = 'done'
@@ -131,7 +133,7 @@ public class VendorDoService {
                  .angka(v[2], ExcelAliran.RIBUAN).angka(v[3], ExcelAliran.RIBUAN).selesai();
             }
             x.baris().selesai();
-            x.baris().teks("% Return = qty return / qty DO x 100. Nilai = qty x harga pokok di stock move.", ExcelAliran.MIRING).selesai();
+            x.baris().teks("% Return = qty return / qty DO x 100. Nilai = qty x harga jual produk.", ExcelAliran.MIRING).selesai();
 
             x.sheet("Harian", 1, new int[] { 12, 9, 30, 34, 34, 8, 12, 16 }, 1);
             x.baris().teks("Tanggal", ExcelAliran.JUDUL).teks("Jenis", ExcelAliran.JUDUL).teks("Brand", ExcelAliran.JUDUL)
