@@ -21,6 +21,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * DO / Retur dikenali dari lokasi vendor (stock_location.usage = 'supplier'):
  *   asal = lokasi vendor -> DO,   tujuan = lokasi vendor -> RETUR.
  * Brand = mitra/vendor di dokumen (commercial partner), seperti di laporan gudang.
+ *   Kalau dokumen tanpa partner: partner di stock move -> pemilik produk (owner_id)
+ *   -> brand produk -> "(Tanpa vendor)".
  * Lokasi = gudang/gerai Sarinah: DO = lokasi tujuan, Retur = lokasi asal.
  *
  * Data dikirim ringkas (per bulan) dan dalam bentuk larik + kamus supaya kecil:
@@ -35,7 +37,7 @@ public class VendorDoService {
             SELECT YEAR(DATEADD(HOUR, 7, pk.date_done))  AS tahun,
                    MONTH(DATEADD(HOUR, 7, pk.date_done)) AS bulan,
                    CASE WHEN ld.usage = 'supplier' THEN 1 ELSE 0 END AS jenis,
-                   ISNULL(NULLIF(LTRIM(RTRIM(COALESCE(pc.name, p.name, mpc.name, mp.name))), ''), '(Tanpa vendor)') AS brand,
+                   ISNULL(NULLIF(LTRIM(RTRIM(COALESCE(pc.name, p.name, mpc.name, mp.name, opc.name, op.name, b.name))), ''), '(Tanpa vendor)') AS brand,
                    ISNULL(CASE WHEN ld.usage = 'supplier' THEN ls.complete_name ELSE ld.complete_name END, '-') AS lokasi,
                    ISNULL(NULLIF(LEFT(c.complete_name, CHARINDEX(' / ', c.complete_name + ' / ') - 1), ''), '(Tanpa kategori)') AS kategori,
                    pk.id AS picking_id,
@@ -50,6 +52,9 @@ public class VendorDoService {
             LEFT JOIN SARINAH_ODOO.dbo.vw_Res_Partner pc      ON pc.id = p.commercial_partner_id
             LEFT JOIN SARINAH_ODOO.dbo.vw_Res_Partner mp      ON mp.id = COALESCE(sm.partner_id, sm.restrict_partner_id)
             LEFT JOIN SARINAH_ODOO.dbo.vw_Res_Partner mpc     ON mpc.id = mp.commercial_partner_id
+            LEFT JOIN SARINAH_ODOO.dbo.vw_Res_Partner op      ON op.id = pt.owner_id
+            LEFT JOIN SARINAH_ODOO.dbo.vw_Res_Partner opc     ON opc.id = op.commercial_partner_id
+            LEFT JOIN SARINAH_ODOO.dbo.vw_Product_Brand b     ON b.id = COALESCE(pp.brand_id, pt.brand_id)
             LEFT JOIN SARINAH_ODOO.dbo.stock_location ls      ON ls.id = pk.location_id
             LEFT JOIN SARINAH_ODOO.dbo.stock_location ld      ON ld.id = pk.location_dest_id
             WHERE pk.state = 'done'
