@@ -150,7 +150,8 @@ body {
     margin-bottom: 18px;
 }
 .f { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
-.f select { width: 100%; }
+.f select, .f input { width: 100%; box-sizing: border-box; }
+.f input[type="date"] { height: 36px; line-height: normal; }
 .f-aksi { flex-direction: row; align-items: center; justify-content: flex-end; gap: 14px; }
 .f-aksi .chk { white-space: nowrap; }
 @media (max-width: 1439px) {
@@ -158,7 +159,7 @@ body {
     .f-aksi { grid-column: span 2; }
 }
 .f label { font-size: 11px; color: var(--teks-2); font-weight: 500; }
-.f select {
+.f select, .f input {
     min-width: 0; padding: 8px 11px;
     border: 1px solid var(--border); border-radius: 9px;
     background: #fff; font-size: 13px; color: var(--teks); font-family: inherit;
@@ -502,6 +503,9 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 4px; font-size: 1
 /* Filter tab Lama Pelayanan: enam pilihan, satu baris di layar lebar. Ditaruh
    paling bawah supaya menang atas aturan .filter di media query di atas. */
 .filter.filter-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.filter.filter-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .filter.filter-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 759px)  { .filter.filter-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 1100px) { .filter.filter-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 759px)  { .filter.filter-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 

@@ -13,7 +13,7 @@
     if (!G || !panel || !tautan) return;
 
     var semua = null;          // baris dari server
-    var sedangMuat = false;
+    var sedangMuat = false, antri = null, jedaTgl = null;
     var urutBrand = { kolom: 'qtyDo', turun: true };
     var hlmBrand = 1, hlmHarian = 1, PER_HLM = 25;
 
@@ -59,7 +59,7 @@
     }
 
     function muat(paksa) {
-        if (sedangMuat) return;
+        if (sedangMuat) { antri = !!paksa || !!antri; return; }   // dijalankan lagi setelah yang ini selesai
         if (!fDari.value || !fSampai.value) { pesan('Isi tanggal dari dan sampai.', true); return; }
         sedangMuat = true;
         pesan('Memuat…', false);
@@ -72,6 +72,7 @@
             })
             .then(function (j) {
                 sedangMuat = false;
+                if (antri !== null) { var p2 = antri; antri = null; muat(p2); return; }
                 if (j.error) { pesan(j.error + (j.rinci ? ' (' + j.rinci + ')' : ''), true); return; }
                 semua = j.data || [];
                 $('vdWaktu').textContent = String(j.meta.waktuAmbil).replace('T', ' ').substring(0, 16);
@@ -114,11 +115,12 @@
         });
         var kpi = [
             ['Qty DO', n(t.qDo), true], ['Qty Return', n(t.qRe), true], ['% Return', pct(t.qRe, t.qDo)],
-            ['Dokumen DO', n(t.dDo)], ['Dokumen Return', n(t.dRe)], ['Nilai DO', G.rupiah(t.nDo)]
+            ['Jumlah DO', n(t.dDo)], ['Jumlah Return', n(t.dRe)], ['Nilai DO (harga jual)', 'Rp ' + G.singkat(t.nDo), false, G.rupiah(t.nDo)]
         ];
         $('kpiVd').innerHTML = kpi.map(function (k, i) {
             return '<div class="kpi' + (k[2] ? ' kpi-utama' : '') + ' masuk" style="--tunda:' + (i * 45) + 'ms">'
-                 + '<span class="kpi-judul">' + k[0] + '</span><span class="kpi-angka">' + k[1] + '</span></div>';
+                 + '<span class="kpi-judul">' + k[0] + '</span><span class="kpi-angka"' + (k[3] ? ' title="' + k[3] + '"' : '')
+                 + '>' + k[1] + '</span></div>';
         }).join('');
 
         // per hari
@@ -166,7 +168,7 @@
             var h = typeof a === 'string' ? a.localeCompare(b, 'id') : a - b;
             return u.turun ? -h : h;
         });
-        var kol = [['brand', 'Brand'], ['dokDo', 'Dok DO'], ['qtyDo', 'Qty DO'], ['dokRe', 'Dok Return'],
+        var kol = [['brand', 'Brand'], ['dokDo', 'Jumlah DO'], ['qtyDo', 'Qty DO'], ['dokRe', 'Jumlah Return'],
                    ['qtyRe', 'Qty Return'], ['persen', '% Return'], ['nilaiDo', 'Nilai DO'], ['nilaiRe', 'Nilai Return']];
         var awal = (hlmBrand - 1) * PER_HLM;
         var html = '<thead><tr>' + kol.map(function (c) {
@@ -197,7 +199,7 @@
         });
         var awal = (hlmHarian - 1) * PER_HLM;
         var html = '<thead><tr><th>Tanggal</th><th>Jenis</th><th>Brand</th><th>Vendor</th><th>Lokasi</th>'
-                 + '<th class="ka">Dok</th><th class="ka">Qty</th><th class="ka">Nilai</th></tr></thead><tbody>'
+                 + '<th class="ka">Jumlah</th><th class="ka">Qty</th><th class="ka">Nilai</th></tr></thead><tbody>'
                  + urut.slice(awal, awal + PER_HLM).map(function (b) {
                        return '<tr><td>' + tgl(b.tanggal) + '</td><td>' + (b.jenis === 'RETURN' ? 'Return' : 'DO') + '</td><td>'
                             + aman(b.brand) + '</td><td>' + aman(b.vendor) + '</td><td>' + aman(b.lokasi) + '</td><td class="ka num">'
@@ -231,10 +233,14 @@
     }
 
     /* ---------------- pemicu ---------------- */
-    $('vdTampil').addEventListener('click', function () { muat(false); });
     $('vdMuatUlang').addEventListener('click', function () { muat(true); });
     $('vdExport').addEventListener('click', exportExcel);
-    [fDari, fSampai].forEach(function (el) { el.addEventListener('change', function () { muat(false); }); });
+    [fDari, fSampai].forEach(function (el) {
+        el.addEventListener('change', function () {
+            clearTimeout(jedaTgl);
+            jedaTgl = setTimeout(function () { muat(false); }, 500);   // tunggu kalau dua tanggal diganti berurutan
+        });
+    });
     [fBrand, fVendor, fLokasi].forEach(function (el) {
         el.addEventListener('change', function () { hlmBrand = hlmHarian = 1; gambar(); });
     });
